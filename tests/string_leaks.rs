@@ -689,3 +689,158 @@ fn a_string_overwritten_on_the_pass_after_a_continue_is_freed() {
     ));
     assert_eq!(as_str(value), format!("{LONG}4"));
 }
+
+// --- `str` arguments (0020) ------------------------------------------------------------------
+
+#[test]
+fn every_kind_of_str_argument_balances() {
+    for argument in [
+        "'{0}'",
+        "x",
+        "x + x",
+        "str(n) + '{0}'",
+        "f'{x}{n}'",
+        "make()",
+        "x if n > 0 else '{0}'",
+        "echo(echo(x))",
+    ] {
+        let src = format!(
+            indoc! {"
+                echo(s: str): str is s
+                size(s: str): int is s.len
+                make(): str is '{0}'
+                x = '{0}'
+                n = 7
+                size({1})
+            "},
+            LONG,
+            argument.replace("{0}", LONG)
+        );
+        assert!(matches!(run_balanced(&src), PinpValue::Int(_)), "{src}");
+    }
+}
+
+#[test]
+fn a_returned_reassigned_or_discarded_parameter_balances() {
+    for body in ["s", "s + s", "'{0}'"] {
+        let src = format!(
+            indoc! {"
+                f(s: str): str is
+                    s = {1}
+                    s
+                x = '{0}'
+                f(x)
+                f('{0}')
+                f(x).len
+            "},
+            LONG,
+            body.replace("{0}", LONG)
+        );
+        assert!(matches!(run_balanced(&src), PinpValue::Int(_)), "{src}");
+    }
+}
+
+#[test]
+fn an_unread_parameter_balances() {
+    let value = run_balanced(&format!(
+        indoc! {"
+            ignore(s: str): int is 0
+            ignore('{0}') + ignore('{0}' + '{0}')
+        "},
+        LONG
+    ));
+    assert_eq!(value, PinpValue::Int(0));
+}
+
+#[test]
+fn a_chain_of_str_calls_balances() {
+    let value = run_balanced(&format!(
+        indoc! {"
+            inner(s: str): str is s + '3'
+            outer(s: str): str is inner(s + '1')
+            outer('{0}').len + outer(outer('{0}')).len
+        "},
+        LONG
+    ));
+    assert_eq!(value, PinpValue::Int((2 * LONG.len() + 6) as i64));
+}
+
+#[test]
+fn str_arguments_in_a_loop_balance() {
+    let value = run_balanced(&format!(
+        indoc! {"
+            size(s: str): int is s.len
+            word = '{0}'
+            t = 0
+            for i in 1..100
+                t += size(word) + size(word + '!')
+            t
+        "},
+        LONG
+    ));
+    assert_eq!(value, PinpValue::Int(100 * (2 * LONG.len() + 1) as i64));
+}
+
+#[test]
+fn a_global_rebound_by_the_callee_or_a_later_argument_balances() {
+    let value = run_balanced(&format!(
+        indoc! {"
+            g = '{0}'
+            keep(s: str): str is
+                ::g = '{0}!'
+                s
+            both(a: str, b: str): str is a + b
+            rebind(): str is
+                ::g = '{0}?'
+                '{0}'
+            keep(g) + both(g, rebind())
+        "},
+        LONG
+    ));
+    assert_eq!(as_str(value), LONG.repeat(2) + "!" + LONG);
+}
+
+#[test]
+fn an_argument_left_of_hoisted_code_balances() {
+    let value = run_balanced(&format!(
+        indoc! {"
+            both(a: str, b: str): str is a + b
+            x = '{0}'
+            c = true
+            both(x, '{0}' if c else 'no').len
+        "},
+        LONG
+    ));
+    assert_eq!(value, PinpValue::Int(2 * LONG.len() as i64));
+}
+
+#[test]
+fn an_early_return_of_a_parameter_balances() {
+    let value = run_balanced(&format!(
+        indoc! {"
+            first_nonempty(a: str, b: str): str is
+                if a.len > 0
+                    return a
+                b
+            first_nonempty('', '{0}') + first_nonempty('{0}', 'unused but long enough to allocate')
+        "},
+        LONG
+    ));
+    assert_eq!(as_str(value), LONG.repeat(2));
+}
+
+#[test]
+fn a_void_function_storing_its_argument_balances() {
+    let value = run_balanced(&format!(
+        indoc! {"
+            g = ''
+            remember(s: str) is
+                ::g = s
+            remember('{0}')
+            remember('{0}' + '{0}')
+            g.len
+        "},
+        LONG
+    ));
+    assert_eq!(value, PinpValue::Int(2 * LONG.len() as i64));
+}

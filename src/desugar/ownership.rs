@@ -40,7 +40,7 @@ impl Desugarer<'_> {
     }
 
     /// `value`, owned: a borrowed string is copied.
-    fn owned(&mut self, value: NodeId) -> NodeId {
+    pub(super) fn owned(&mut self, value: NodeId) -> NodeId {
         if self.is_owned(value) {
             return value;
         }

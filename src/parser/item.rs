@@ -192,9 +192,7 @@ impl<'src> Parser<'src> {
     }
 
     // A type annotation: `bool` / `int` / `float` / `str` / `void`. Resolving a type name is purely
-    // lexical; whether `str` is admissible in a given position (`str` *parameters* are out of scope
-    // this iteration, their freeing model deferred) is a sema-layer decision made in a later step,
-    // not here.
+    // lexical; whether a type is admissible in a given position is sema's decision.
     pub(super) fn parse_type(&mut self) -> Result<PinpType, ParseErrorKind> {
         let token = self.expect(TokenKind::Identifier)?;
         match token.text {

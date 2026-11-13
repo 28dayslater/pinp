@@ -311,7 +311,12 @@ impl Desugarer<'_> {
         for (index, argument) in arguments.into_iter().enumerate() {
             let parameter_type_id = self.tables.signatures[function_id].parameters[index];
             let parameter_type = self.tables.types.get(parameter_type_id);
-            converted.push(self.convert(argument, parameter_type));
+            let argument = self.convert(argument, parameter_type);
+            converted.push(match parameter_type {
+                // The callee owns its string arguments and frees them on exit.
+                PinpType::Str => self.owned(argument),
+                _ => argument,
+            });
         }
         let args = self.function.arena.list(&converted);
         let operation = Operation::Call {
