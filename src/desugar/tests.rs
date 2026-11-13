@@ -3170,3 +3170,242 @@ fn an_if_that_only_leaves_the_loop_is_a_statement() {
     );
     assert_eq!(loop_exits(&printed), ["break 0", "continue 0"]);
 }
+
+// ---------------------------------------------------------------------------
+// `str` arguments (0020)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn a_literal_argument_is_moved_and_the_callee_frees_its_parameter() {
+    assert_eq!(
+        desugared(indoc! {"
+            f(s: str): int is s.len
+            f('abc')
+        "}),
+        indoc! {r#"
+            function f0 f (1 parameter), structured
+            locals
+              l0 s: str
+              l1: int
+            body
+              write_local l1
+                runtime_call str_length: int
+                  read_local l0 s: str
+              evaluate
+                runtime_call str_free
+                  read_local l0 s: str
+            result
+              read_local l1: int
+
+            function f1 (0 parameters), structured
+            body
+            result
+              call f0 f: int
+                constant "abc": str
+        "#}
+    );
+}
+
+#[test]
+fn a_variable_argument_is_copied() {
+    let source = indoc! {"
+        f(s: str): int is s.len
+        x = 'abc'
+        f(x)
+    "};
+    assert_eq!(
+        function_text(source, 1),
+        indoc! {r#"
+            function f1 (0 parameters), structured
+            locals
+              l0: int
+            body
+              evaluate
+                runtime_call str_free
+                  read_global g0 x: str
+              write_global g0 x
+                constant "abc": str
+              write_local l0
+                call f0 f: int
+                  runtime_call str_copy: str
+                    read_global g0 x: str
+              evaluate
+                runtime_call str_free
+                  read_global g0 x: str
+            result
+              read_local l0: int
+        "#}
+    );
+}
+
+#[test]
+fn a_local_argument_inside_a_function_is_copied() {
+    let source = indoc! {"
+        f(s: str): int is s.len
+        h(): int is
+            y = 'abc'
+            f(y)
+        h()
+    "};
+    assert_eq!(
+        function_text(source, 1),
+        indoc! {r#"
+            function f1 h (0 parameters), structured
+            locals
+              l0 y: str
+              l1: int
+            body
+              evaluate
+                runtime_call str_free
+                  read_local l0 y: str
+              write_local l0 y
+                constant "abc": str
+              write_local l1
+                call f0 f: int
+                  runtime_call str_copy: str
+                    read_local l0 y: str
+              evaluate
+                runtime_call str_free
+                  read_local l0 y: str
+            result
+              read_local l1: int
+        "#}
+    );
+}
+
+#[test]
+fn a_call_result_argument_is_moved() {
+    let source = indoc! {"
+        f(s: str): int is s.len
+        g(): str is 'abc'
+        f(g())
+    "};
+    assert_eq!(
+        function_text(source, 2),
+        indoc! {"
+            function f2 (0 parameters), structured
+            body
+            result
+              call f0 f: int
+                call f1 g: str
+        "}
+    );
+}
+
+#[test]
+fn a_joined_argument_is_moved_not_copied_or_freed_by_the_caller() {
+    let source = indoc! {"
+        f(s: str): int is s.len
+        f('a' + 'b')
+    "};
+    let caller = function_text(source, 1);
+    assert!(!caller.contains("str_copy"), "{caller}");
+    let (_, passed) = caller
+        .split_once("call f0 f: int\n")
+        .expect("the call is in the caller");
+    let passed = passed.lines().next().unwrap().trim();
+    let temporary = passed
+        .strip_prefix("read_local ")
+        .and_then(|rest| rest.strip_suffix(": str"))
+        .unwrap_or_else(|| panic!("the join's temporary is passed:\n{caller}"));
+    assert!(
+        !caller.contains(&format!("str_free\n          read_local {temporary}:")),
+        "the caller does not free what it handed over:\n{caller}"
+    );
+}
+
+#[test]
+fn a_returned_parameter_is_copied_before_the_parameter_is_freed() {
+    let source = indoc! {"
+        f(s: str): str is s
+        f('abc')
+    "};
+    assert_eq!(
+        function_text(source, 0),
+        indoc! {"
+            function f0 f (1 parameter), structured
+            locals
+              l0 s: str
+              l1: str
+            body
+              write_local l1
+                runtime_call str_copy: str
+                  read_local l0 s: str
+              evaluate
+                runtime_call str_free
+                  read_local l0 s: str
+            result
+              read_local l1: str
+        "}
+    );
+}
+
+#[test]
+fn reassigning_a_parameter_frees_the_value_it_was_given() {
+    let source = indoc! {"
+        f(s: str): int is
+            s = 'xyz'
+            s.len
+        f('abc')
+    "};
+    assert_eq!(
+        function_text(source, 0),
+        indoc! {r#"
+            function f0 f (1 parameter), structured
+            locals
+              l0 s: str
+              l1: int
+            body
+              evaluate
+                runtime_call str_free
+                  read_local l0 s: str
+              write_local l0 s
+                constant "xyz": str
+              write_local l1
+                runtime_call str_length: int
+                  read_local l0 s: str
+              evaluate
+                runtime_call str_free
+                  read_local l0 s: str
+            result
+              read_local l1: int
+        "#}
+    );
+}
+
+#[test]
+fn a_copied_argument_is_taken_before_a_later_argument_calls_a_function() {
+    // `g` rebinds `::x`, freeing the string `x` held; `f` must receive the copy taken before.
+    let source = indoc! {"
+        x = 'abc'
+        f(a: str, b: str): int is a.len + b.len
+        g(): str is
+            ::x = 'changed'
+            'b'
+        f(x, g())
+    "};
+    assert_eq!(
+        function_text(source, 2),
+        indoc! {r#"
+            function f2 (0 parameters), structured
+            locals
+              l0: int
+            body
+              evaluate
+                runtime_call str_free
+                  read_global g0 x: str
+              write_global g0 x
+                constant "abc": str
+              write_local l0
+                call f0 f: int
+                  runtime_call str_copy: str
+                    read_global g0 x: str
+                  call f1 g: str
+              evaluate
+                runtime_call str_free
+                  read_global g0 x: str
+            result
+              read_local l0: int
+        "#}
+    );
+}

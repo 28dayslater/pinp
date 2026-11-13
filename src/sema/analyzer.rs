@@ -77,12 +77,6 @@ impl Analyzer<'_, '_> {
                 ));
                 return Err(self.error_at(func.name_span, kind));
             }
-            // `str` parameters are deferred this iteration (their cross-call freeing model is out of
-            // scope). The annotation parses; rejecting it here keeps `Str` from reaching codegen.
-            if param.param_type == PinpType::Str {
-                let kind = SemaErrorKind::Type("String parameters are not yet supported.".into());
-                return Err(self.error_at(func.name_span, kind));
-            }
             frame.insert(param.name, param.param_type); // duplicate params already rejected by the parser
         }
         let old_base = self.fn_base;

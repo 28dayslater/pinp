@@ -2485,17 +2485,7 @@ fn indexed_compound_div_eq_on_int_array_is_sema_error() {
     );
 }
 
-// --- `str` annotations rejected until string values land in sema/codegen -------------
-
-#[test]
-fn str_parameter_is_rejected() {
-    // The `str` annotation parses (`parse_type` accepts it), but a `str` parameter is deferred this
-    // iteration, so sema rejects it rather than letting `Str` reach codegen's unimplemented path.
-    assert_eq!(
-        sema_error("greet(name: str): int is 5"),
-        SemaErrorKind::Type("String parameters are not yet supported.".into())
-    );
-}
+// --- `str` annotations rejected where a string cannot appear ------------------------------
 
 #[test]
 fn str_comprehension_annotation_is_rejected() {
@@ -4058,4 +4048,242 @@ fn a_break_in_one_function_does_not_hide_a_missing_label_in_the_next() {
         "}),
         unknown_label("rows")
     );
+}
+
+// --- `str` function arguments (0020) ---------------------------------------------------------
+
+#[test]
+fn str_parameters_are_accepted_in_every_position_and_mixed_with_other_types() {
+    for src in [
+        indoc! {"
+            f(s: str): int is 1
+            f('a')
+        "},
+        indoc! {"
+            f(n: int, s: str): int is n
+            f(1, 'a')
+        "},
+        indoc! {"
+            f(s: str, x: float, b: bool): float is x
+            f('a', 1.5, true)
+        "},
+        indoc! {"
+            f(a: str, b: str, c: str): int is 3
+            f('a', 'b', 'c')
+        "},
+    ] {
+        analyzed(src);
+    }
+}
+
+#[test]
+fn operations_on_a_str_parameter_are_typed() {
+    let cases = [
+        ("s", "str", PinpType::Str),
+        ("s.len", "int", PinpType::Int),
+        ("s + '!'", "str", PinpType::Str),
+        ("s + 1", "str", PinpType::Str),
+        ("f'<{s}>'", "str", PinpType::Str),
+        ("str(s)", "str", PinpType::Str),
+        ("s < 'b'", "bool", PinpType::Bool),
+        ("s == 'b'", "bool", PinpType::Bool),
+        ("s if s.len > 1 else 'b'", "str", PinpType::Str),
+    ];
+    for (body, result, expected) in cases {
+        let src = format!(
+            indoc! {"
+                f(s: str): {} is {}
+                f('a')
+            "},
+            result, body
+        );
+        assert_eq!(root_type(&src), expected, "{src}");
+    }
+}
+
+#[test]
+fn every_kind_of_str_value_is_a_valid_argument() {
+    for src in [
+        indoc! {"
+            f(s: str): int is s.len
+            x = 'abc'
+            f(x)
+        "},
+        indoc! {"
+            f(s: str): int is s.len
+            f('a' + 'b')
+        "},
+        indoc! {"
+            f(s: str): int is s.len
+            f(str(42))
+        "},
+        indoc! {"
+            f(s: str): int is s.len
+            n = 3
+            f(f'{n}')
+        "},
+        indoc! {"
+            f(s: str): int is s.len
+            g(): str is 'abc'
+            f(g())
+        "},
+        indoc! {"
+            f(s: str): int is s.len
+            f('a' if true else 'b')
+        "},
+        indoc! {"
+            f(s: str): str is s
+            f(f(f('a')))
+        "},
+        indoc! {"
+            g = 'abc'
+            f(s: str): int is s.len
+            h(): int is f(::g)
+            h()
+        "},
+    ] {
+        analyzed(src);
+    }
+}
+
+#[test]
+fn a_non_str_argument_to_a_str_parameter_is_rejected() {
+    let cases = [
+        (
+            "s: str",
+            "5",
+            "Argument 1 of `f`: Int not assignable to Str.",
+        ),
+        (
+            "s: str",
+            "1.5",
+            "Argument 1 of `f`: Float not assignable to Str.",
+        ),
+        (
+            "s: str",
+            "true",
+            "Argument 1 of `f`: Bool not assignable to Str.",
+        ),
+        (
+            "n: int, s: str",
+            "1, 2",
+            "Argument 2 of `f`: Int not assignable to Str.",
+        ),
+    ];
+    for (params, args, message) in cases {
+        let src = format!(
+            indoc! {"
+                f({}): int is 1
+                f({})
+            "},
+            params, args
+        );
+        assert_eq!(
+            sema_error(&src),
+            SemaErrorKind::Type(message.into()),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn a_str_argument_to_a_non_str_parameter_is_rejected() {
+    let cases = [
+        ("int", "Argument 1 of `f`: Str not assignable to Int."),
+        ("float", "Argument 1 of `f`: Str not assignable to Float."),
+        ("bool", "Argument 1 of `f`: Str not assignable to Bool."),
+    ];
+    for (param_type, message) in cases {
+        let src = format!(
+            indoc! {"
+                f(x: {}): int is 1
+                f('5')
+            "},
+            param_type
+        );
+        assert_eq!(
+            sema_error(&src),
+            SemaErrorKind::Type(message.into()),
+            "{src}"
+        );
+    }
+}
+
+#[test]
+fn a_str_parameter_does_not_fit_a_non_str_result() {
+    assert!(matches!(
+        sema_error(indoc! {"
+            f(s: str): int is s
+            f('a')
+        "}),
+        SemaErrorKind::Type(_)
+    ));
+}
+
+#[test]
+fn a_str_parameter_can_be_reassigned_a_str_but_nothing_else() {
+    analyzed(indoc! {"
+        f(s: str): str is
+            s = s + '!'
+            s += '?'
+            s
+        f('a')
+    "});
+    assert!(matches!(
+        sema_error(indoc! {"
+            f(s: str): str is
+                s = 5
+                s
+            f('a')
+        "}),
+        SemaErrorKind::Type(_)
+    ));
+}
+
+#[test]
+fn arity_is_still_checked_with_str_parameters() {
+    assert_eq!(
+        sema_error(indoc! {"
+            f(a: str, b: str): int is 1
+            f('a')
+        "}),
+        SemaErrorKind::Type("Function `f` expects 2 argument(s), got 1.".into())
+    );
+}
+
+#[test]
+fn a_void_function_takes_a_str_argument() {
+    analyzed(indoc! {"
+        g = ''
+        remember(s: str) is
+            ::g = s
+        remember('a')
+        g
+    "});
+}
+
+#[test]
+fn a_str_parameter_shadows_a_str_global_of_the_same_name() {
+    assert_eq!(
+        root_type(indoc! {"
+            s = 'global'
+            f(s: str): int is s.len + ::s.len
+            f('local')
+        "}),
+        PinpType::Int
+    );
+}
+
+#[test]
+fn a_str_parameter_is_not_a_range_to_iterate() {
+    assert!(matches!(
+        sema_error(indoc! {"
+            f(s: str): int is
+                for c in s
+                    c
+                0
+            f('a')
+        "}),
+        SemaErrorKind::Type(_)
+    ));
 }
