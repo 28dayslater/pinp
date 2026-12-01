@@ -2,7 +2,7 @@
 
 **Status:** draft for discussion (2026-11-13). Iteration numbers after 0022 are proposals.
 
-pinp works toward two targets that test different things:
+PINP works toward two targets that test different things:
 
 - **Target A — a 1000-line program.** A meaningful algorithm of about 1000 lines, possibly split
   across several source files (modules), compiled and run with minimal parse-to-result latency.
@@ -15,7 +15,7 @@ pinp works toward two targets that test different things:
   Julia, and others. Its programs are small, single-file, and run for seconds, so it says
   little about compile latency or code organisation. That is what Target A is for.
 
-## Where pinp stands (after 0021)
+## Where PINP stands (after 0021)
 
 | Have | Missing |
 |---|---|
@@ -47,7 +47,7 @@ Candidates (decision R1):
   programming), sorting, and a printed report. Mostly integers and arrays; it needs records but
   few of them. Fits modules naturally: `graph`, `heap`, `planning`, `report`.
 - **Heat or particle simulation.** Float arrays and matrices, a linear solver, statistics. Closest
-  to what pinp already does well, so it exercises less that is new.
+  to what PINP already does well, so it exercises less that is new.
 - **Ray tracer.** The classic, but it creates millions of small vectors. With classes that live
   on the heap (decision C1), it measures the allocator more than the compiler. Better as a later
   goal.
@@ -70,7 +70,7 @@ output, which is compared byte for byte.
 | 3 | regex-redux | a regular-expression engine | out of scope |
 | 3 | pidigits | arbitrary-precision integers | out of scope |
 
-Rules for pinp's entries (decision B1): single-threaded programs written the way the language
+Rules for PINP's entries (decision B1): single-threaded programs written the way the language
 is meant to be used, compared with the single-threaded entries of other languages. The
 expected outputs and reference timings are produced locally from the C and Python entries.
 
@@ -168,7 +168,7 @@ Milestone A: the reference program, in modules, runs within the latency target.
 ### Later — binary-trees (Tier 2)
 Needs a way to build recursive data: algebraic data types (`Tree = Leaf | Node(left, right)`) or
 classes that can refer to themselves. Without `None`, the ADT route is the natural one. It also
-puts pinp's allocator and reference counting under a well-known load.
+puts PINP's allocator and reference counting under a well-known load.
 
 ### Alongside
 - KI-0007 (counted loops near the integer limits): a correctness fix, worth doing before larger

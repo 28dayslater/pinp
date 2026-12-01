@@ -20,7 +20,7 @@ otherwise; the parts' notebooks say what was done.
 
 Today the typed AST is consumed directly by two unrelated passes:
 
-- **codegen** walks the AST into LLVM IR, and in doing so owns most of pinp's semantics: index
+- **codegen** walks the AST into LLVM IR, and in doing so owns most of PINP's semantics: index
   normalisation and bounds checks, range defaults and the zero-step guard, slice copies,
   comprehension loops, promotions, string ownership (`owns_str_result`, `free_scope_strings`), and a
   second copy of sema's scope resolution (`CodeGen::locals`);
@@ -44,10 +44,10 @@ several levels, where a level is the set of operations still allowed to appear**
   **under 10 MB**, watched by checking its size. Neither fails the build.
 - **No behaviour change** until the optimisation part (0017-E), except where a step says
   otherwise and its spec lists the change.
-- **Cheap optimisations only.** Every pinp-owned pass is linear, or close to it, in one function.
+- **Cheap optimisations only.** Every PINP-owned pass is linear, or close to it, in one function.
   Anything Cranelift already does (value numbering, loop-invariant hoisting, algebraic
   simplification, redundant loads) is not re-implemented.
-- **No own SSA.** Cranelift's frontend builds SSA from plain variables (Braun et al.); pinp's IR
+- **No own SSA.** Cranelift's frontend builds SSA from plain variables (Braun et al.); PINP's IR
   stays non-SSA.
 - Project rules apply unchanged: tests first and adversarial, in-module unit tests plus
   `tests/*.rs` end-to-end, SPDX headers, naming conventions, human owns commits.
@@ -65,13 +65,13 @@ several levels, where a level is the set of operations still allowed to appear**
 | Cranelift 0.136 on the same question | no value-range analysis; `srem` folds only on constants — the bounds check would stay |
 | Cranelift JIT probe (x86 only, release, stripped) | 5.2 MB; ~40 µs/function (`none`), ~60 µs/function (`speed`); process start + JIT ≈ 5 ms |
 
-Consequence: after the port nothing downstream rediscovers pinp's facts (static sizes, loop
+Consequence: after the port nothing downstream rediscovers PINP's facts (static sizes, loop
 structure, immutable loop variables), so the IR must keep them.
 
 ## Target architecture
 
 ```text
-source → AST ──desugar──▶ Function<Structured> ──(cheap pinp optimisations)──▶ flatten
+source → AST ──desugar──▶ Function<Structured> ──(cheap PINP optimisations)──▶ flatten
                                                                                   │
           (checks, when asked) ◀── Function<Flat> = the CFG ◀──────────────────────┘
                                          │ ──(flat optimisations)──▶ Cranelift (SSA, scalar opts) ──▶ machine code
@@ -104,7 +104,7 @@ src/codegen/cranelift/   Function<Flat> → Cranelift IR (the JIT)
 ### Design decisions (from the WHIRL study)
 
 1. **Two levels, one node enum.** *Structured* keeps `If`/`While`/`DoWhile`/`CountedLoop` and whole
-   array operations (`ElementGet`, `Slice`, `Range`) — where pinp's own optimisations run.
+   array operations (`ElementGet`, `Slice`, `Range`) — where PINP's own optimisations run.
    *Flat* has basic blocks and terminators — what analyses solve over and what backends read.
    (Revised by 0017-B: every value operation, whole-array ones included, is legal at both levels;
    only nested control flow is barred from the flat level.)
@@ -134,7 +134,7 @@ src/codegen/cranelift/   Function<Flat> → Cranelift IR (the JIT)
 10. **Own containers in `src/ir`, no `cranelift-entity`** (decided 2026-09-28). The crate pins an
     "internal" Wasmtime crate at an exact version, so depending on it could break us at any
     Cranelift release; Cranelift's own dependency on it stays confined to the backend. Re-implemented
-    (not copied — its licence is Apache-2.0 WITH LLVM-exception, pinp is MIT): typed ids and
+    (not copied — its licence is Apache-2.0 WITH LLVM-exception, PINP is MIT): typed ids and
     `IdVec` (an id-indexed `Vec` that creates the ids); `SideTable` (per-id data with a default); `Option<Id>` via a `NonZeroU32` niche instead of
     `PackedOption`; a list pool following Cranelift's documented design — length prefix,
     power-of-two blocks, one free list per size class linked through the freed blocks. One tweak:
@@ -297,7 +297,7 @@ own. The letter stays vacant so references to F and G keep their meaning. The sk
      sign picks one side).
    - `fold_constants` (flat) — per-local lattice `{Nothing, Exactly(literal), Varies}`, branch
      folding, removal of division and zero-step checks proven unnecessary. One `fold_binary`
-     defines pinp's arithmetic at compile time and returns `None` for anything that would trap.
+     defines PINP's arithmetic at compile time and returns `None` for anything that would trap.
    - `remove_unreachable`, `eliminate_dead_stores` (flat, locals only, gated by `is_removable`).
    - The always-true/always-false condition warnings deferred by 0015, as a checker over the same
      constant facts.
@@ -341,7 +341,7 @@ of the backend plan. (README.md already describes Cranelift, since 0017-C.)
   call through a closure value takes the union of all closures with a matching signature. Relies
   on closures capturing immutably. Adopted alongside, all linear: **not compiling functions
   unreachable from the entry** (saves ~40–60 µs of JIT per function), **parameter escape flags**
-  (array freeing, 0017-F), and **inlining decided by pinp, performed by Cranelift's inliner**, with
+  (array freeing, 0017-F), and **inlining decided by PINP, performed by Cranelift's inliner**, with
   total code growth capped. Constant arguments across calls is a candidate; value ranges across
   calls, cloning and alias analysis wait for evidence; closure-flow and context-sensitive analysis
   are rejected. The full menu, costs and reasoning: [ipo-and-backend-memory.md](ipo-and-backend-memory.md).
@@ -369,7 +369,7 @@ of the backend plan. (README.md already describes Cranelift, since 0017-C.)
 | A list used with the wrong pool, or after its arena is cleared | lists never leave `Arena`; access only through its methods |
 | A pass turns a tree into a DAG | verifier after every pass in debug builds |
 | Latency or size creeping up as features accumulate | pipeline timings show latency per stage; the binary size is checked against its target |
-| Cranelift upgrades breaking pinp (exact-pinned internal crates) | the IR has its own containers; upgrades touch only `src/codegen/cranelift/` |
+| Cranelift upgrades breaking PINP (exact-pinned internal crates) | the IR has its own containers; upgrades touch only `src/codegen/cranelift/` |
 | Iterations too large to review | each step is a review point; split further when a step grows |
 
 ## Open questions for the human
@@ -407,7 +407,7 @@ must stay able to accommodate any of the listed answers:
 ```rust
 pub struct NodeId(u32);   pub struct LocalId(u32);    pub struct GlobalId(u32);
 pub struct FunctionId(u32); pub struct TypeId(u32);   pub struct ConstantId(u32);
-pub struct BlockId(u32);  // (draft names; containers now pinp's own — design decision 10)
+pub struct BlockId(u32);  // (draft names; containers now PINP's own — design decision 10)
 
 pub enum Constant { Bool(bool), Int(i64), Float(u64 /* bits */), Str(StrId) }
 

@@ -1,23 +1,26 @@
-# PINP - Pinp Is Not Python
+# PINP - PINP Is Not Python
 
 ## A programming language project that starts small but aims beyond a toy implementation.
+
+PINP is developed by Greg Burek together with Claude (Anthropic), an AI partner and the main force
+that makes things previously impossible possible and normal.
 
 **Platform:** only Linux is supported at this time.
 
 ### Project values
 
-pinp is open-source software released under the MIT License. The license imposes no restrictions
+PINP is open-source software released under the MIT License. The license imposes no restrictions
 based on nationality, government, organization, or field of use, and this statement is not part
 of it and does not modify it.
 
-The project's maintainers nevertheless intend pinp to serve democratic, educational, scientific,
-and other civilian purposes, and the defence of free societies. We oppose the use of pinp by the
+We, the project's maintainers, nevertheless intend PINP to serve democratic, educational, scientific,
+and other civilian purposes, and the defence of free societies. We oppose the use of PINP by the
 governments, armed forces, intelligence services, or security apparatuses of Russia, Iran,
 North Korea, China, or other authoritarian states for aggression, repression, surveillance,
 censorship, or other violations of human rights. This is not directed at the people of these
 countries, who are often the first victims of such regimes.
 
-We explicitly support the use of pinp by nations, their armed forces and allies, civil-defence
+We explicitly support the use of PINP by nations, their armed forces and allies, civil-defence
 organizations, and individuals to defend against aggression by the mentioned states, including
 military, cyber, and intelligence defence.
 
@@ -26,7 +29,7 @@ non-binding statement such as this, and that preventing such use may be practica
 
 If you use our work to harm or oppress others, the license may not stop you. God will judge you.
 
-### My ambition is to implement a language that:
+### Our ambition is to implement a language that:
 
 - Reads like pseudocode.
 - Minimizes syntactic noise while preserving explicit semantics.
@@ -34,29 +37,47 @@ If you use our work to harm or oppress others, the license may not stop you. God
 - Is statically typed with local type inference.
 - Is fast enough for everyday use: programs are compiled to native code the moment they run.
 
-Development follows a professional AI-augmented software engineering workflow:
+We develop PINP with a professional AI-augmented software engineering workflow:
 
 - Specification-driven development.
-- TDD (red → green → refactor) and review-driven development using both human and alternative AI
-  models.
+- Obsessively test-driven (red → green → refactor): tests, including adversarial ones that try to
+  break the code, come before any implementation.
+- Review-driven development using both human and alternative AI models.
 - Continuous human supervision throughout.
 - Small iterations, further divided when necessary (reviews at each step).
 - Proper git workflow and scope control.
-- Test coverage among the industry's best.
 
-### How pinp runs your code
+Testing is a continuous focus, and we aim for test coverage at the top of the industry:
 
-Pinp is a just-in-time compiler: every time you run a program, it is compiled to native machine
+- Our tests exercise over 95% of the compiler's code, measured with
+  [`cargo llvm-cov`](https://github.com/taiki-e/cargo-llvm-cov) (97.6% at the time of writing).
+- Language test coverage, meaning every language feature and rule exercised by a test, is a
+  separate goal; we aim for close to 100%.
+- For every release we will run code coverage and mutation testing
+  ([`cargo mutants`](https://mutants.rs), which deliberately breaks the code to check that some
+  test notices) and report the results in its release notes.
+- We aspire to meet MC/DC (modified condition/decision coverage), the coverage standard
+  required of the most safety-critical avionics software: every condition in every decision is
+  shown by a test to change the outcome on its own. We are not there yet, but we will.
+  We know of no tool that measures MC/DC for Rust code yet, so that is a challenge to overcome
+  too.
+
+AI-augmented development makes this level of rigour practical for a small team. PINP is a work in
+progress, so gaps do turn up; when they do, we add the missing tests.
+
+### How PINP runs your code
+
+PINP is a just-in-time compiler: every time you run a program, it is compiled to native machine
 code and executed straight away. Life is too short to re-invent backend compiler technology, so
-pinp builds on an existing code generator rather than writing its own.
+we build PINP on an existing code generator rather than writing our own.
 
 That code generator is [Cranelift](https://cranelift.dev). LLVM is an amazing piece of engineering,
-and pinp started out on it — but it is too bulky for a compiler that always compiles at run time,
-which is what pinp wants to be. LLVM is large, slow to start, and built to squeeze the last bit of
-speed out of programs compiled ahead of time. Cranelift is designed for exactly pinp's case: it
-compiles quickly, keeps pinp a small, self-contained program, and, like pinp, is written in Rust.
+and we started PINP on it — but it is too bulky for a compiler that always compiles at run time,
+which is what PINP wants to be. LLVM is large, slow to start, and built to squeeze the last bit of
+speed out of programs compiled ahead of time. Cranelift is designed for exactly PINP's case: it
+compiles quickly, keeps PINP a small, self-contained program, and, like PINP, is written in Rust.
 
-Ahead-of-time (AOT) compilation is planned for the future.
+We plan ahead-of-time (AOT) compilation for the future.
 
 ### An early taste of how it feels
 
