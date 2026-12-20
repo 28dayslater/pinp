@@ -170,6 +170,39 @@ Needs a way to build recursive data: algebraic data types (`Tree = Leaf | Node(l
 classes that can refer to themselves. Without `None`, the ADT route is the natural one. It also
 puts PINP's allocator and reference counting under a well-known load.
 
+### Python habits (S, unnumbered) — TODO, future work
+**Status:** TODO. Not scheduled; picked up after the two targets are under way.
+
+PINP looks like Python but isn't, so Python habits look right to people and to AI models alike.
+Where code that is valid Python fails to parse or check, PINP says what to write instead:
+
+```
+error: `def` is Python; PINP writes `name(params): type is`.
+error: PINP has no `range()`; for 0 to n - 1 write `0..<n`.
+error: PINP has no `:` after a condition.
+error: `%` is Python; PINP writes `mod`.
+error: `global x` is Python; PINP writes `::x` where it uses the global.
+```
+
+Candidates: `def`, `range(…)`, a trailing `:`, `%`, `global`/`nonlocal`, `elif:`/`else:`,
+`True`/`False`/`None`, `and`/`or` written `&&`/`||`, `i++`, `print x`, `len(a)` for `a.len`.
+
+- **Readability (decision P1):** the hints live in one module, as a table of patterns and
+  messages consulted only when the parser or sema has already failed. Grammar methods gain no
+  branches for Python, only one call at the point where an error is raised, so the happy path
+  reads as before.
+- **Only on failure:** a hint never changes what is accepted; it replaces the message of an
+  error PINP raises anyway. It reads the tokens at and before the error's position, never ahead.
+- **Tests:** each hint has a Python snippet that must give it, and a near miss that must not
+  (e.g. `mod` used correctly, a `:` that is a range step or a type annotation).
+- **Related PINP gotchas,** not Python habits, for the same treatment later: inclusive ranges
+  (`0..n` includes `n`, unlike Python and Rust; with a fixed-shape array, `a[i]` in `for i in
+  0..3` over a length-3 array is out of bounds and is detectable statically), and a range whose
+  direction follows its bounds (`start..end` counts down when `start > end`, where Python's
+  `range` would be empty).
+
+When scheduled, it fits beside a runner release: the runner is where people, and agents, first meet PINP's errors.
+
 ### Alongside
 - KI-0007 (counted loops near the integer limits): a correctness fix, worth doing before larger
   programs run into it.
@@ -201,6 +234,7 @@ Measured by `--time` and the benchmark harness:
 | M1 | Module rules | `import name`, qualified access, no cycles, import-order initialisation |
 | L1 | Latency and speed targets | As above |
 | O1 | Order of 0026 and 0027 | Classes first: both targets need records more than files |
+| P1 | Where Python-habit hints live | One table-driven module, consulted only on the error path |
 
 ## Suggested order
 0022 recursion → 0023 runner, timing, harness → 0024 output, math, arguments (milestone B1) →
