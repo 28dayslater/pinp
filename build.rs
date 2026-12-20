@@ -20,14 +20,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
 
-/// The runtime entry points made visible to the JIT; everything else (mimalloc)
-/// stays out of the dynamic symbol table.
-/// Every runtime symbol JIT-compiled pinp code calls. The C shim's names come from
-/// `src/runtime/shim.c`; the `pinp_str_*` and `pinp_meminfo` names are Rust `#[no_mangle]`
-/// functions in `src/runtime/string.rs`. Both kinds need publishing either way: a Linux executable
-/// keeps its symbols out of the dynamic symbol table unless the link asks for them, and the JIT's
-/// `dlsym`-based generator can only find what is in that table.
-const EXPORTED_SYMBOLS: [&str; 15] = [
+/// Every runtime symbol JIT-compiled pinp code calls; everything else (mimalloc) stays out of the
+/// dynamic symbol table. The C shim's names come from
+/// `src/runtime/shim.c`; the `pinp_str_*`, `pinp_meminfo`, and `pinp_array_*` names are Rust
+/// `#[no_mangle]` functions in `src/runtime/string.rs` and `src/runtime/array.rs`. Both kinds need
+/// publishing either way: a Linux executable keeps its symbols out of the dynamic symbol table
+/// unless the link asks for them, and the JIT's `dlsym`-based generator can only find what is in
+/// that table.
+const EXPORTED_SYMBOLS: &[&str] = &[
     "pinp_alloc",
     "pinp_free",
     "pinp_memory_info",
@@ -43,6 +43,10 @@ const EXPORTED_SYMBOLS: [&str; 15] = [
     "pinp_str_from_int",
     "pinp_str_from_float",
     "pinp_meminfo",
+    "pinp_array_allocate",
+    "pinp_array_retain",
+    "pinp_array_release",
+    "pinp_array_unique",
 ];
 
 fn main() {

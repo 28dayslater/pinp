@@ -1,21 +1,18 @@
 // SPDX-License-Identifier: MIT
 
-//! The `str` freeing model, checked against the runtime's own bookkeeping: every heap byte a
-//! program allocates must be released by the time the run is over, and released exactly once.
+//! The freeing of strings and arrays, checked against the runtime's own bookkeeping: every heap
+//! byte a program allocates must be released by the time the run is over, and released exactly once.
 //!
-//! Two things make these tests meaningful:
-//!
-//! * **Every literal here is longer than 15 bytes.** A shorter string lives inline in its 16-byte
-//!   descriptor and never touches the allocator, so a leak of one is invisible to the counters — a
-//!   suite built on `'a' + 'b'` would pass no matter how broken the freeing model was.
-//! * **No arrays.** Array storage is deliberately never freed (out of scope, future work), so a
-//!   program that builds one can never balance.
+//! **Every string literal here is longer than 15 bytes.** A shorter string lives inline in its
+//! 16-byte descriptor and never touches the allocator, so a leak of one is invisible to the
+//! counters — a suite built on `'a' + 'b'` would pass no matter how broken the freeing model was.
+//! Every array is on the heap.
 //!
 //! The counters catch both failure directions: storage that is never released leaves
 //! `allocation_count` ahead of `free_count`, and storage released twice pushes `free_count` ahead
 //! (if mimalloc does not abort on the double free first). Each test also asserts the program's
 //! *value*, so a premature free that corrupts live content fails here too. The frees are placed in
-//! the IR (0017-F).
+//! the IR (0017-F for strings, 0021 for arrays).
 
 mod common;
 use common::memory_counts;
@@ -24,9 +21,6 @@ use pinp::codegen::{PinpJit, PinpValue};
 
 /// A literal comfortably past the 15-byte inline maximum, so it must be heap-allocated.
 const LONG: &str = "a string that is certainly longer than fifteen bytes";
-
-// TODO(KI-0008): arrays are never freed yet, so no test here may use one; add the array leak
-// tests once array ownership lands.
 
 /// Compiles and runs `src`, asserting that it used the heap and gave every byte back, and returns
 /// its value.
@@ -843,4 +837,340 @@ fn a_void_function_storing_its_argument_balances() {
         LONG
     ));
     assert_eq!(value, PinpValue::Int(2 * LONG.len() as i64));
+}
+
+// --- arrays (0021) ---------------------------------------------------------------------------
+
+/// Runs every program in `cases` balanced, each expected to give its paired value.
+fn all_balanced(cases: &[(&str, PinpValue)]) {
+    for (src, expected) in cases {
+        assert_eq!(&run_balanced(src), expected, "{src}");
+    }
+}
+
+#[test]
+fn arrays_bound_overwritten_and_discarded_balance() {
+    all_balanced(&[
+        (
+            indoc! {"
+                a = [1, 2, 3]
+                a[1]
+            "},
+            PinpValue::Int(2),
+        ),
+        (
+            indoc! {"
+                a = [1, 2, 3]
+                a = [4, 5, 6]
+                a = [7, 8, 9]
+                a[0]
+            "},
+            PinpValue::Int(7),
+        ),
+        (
+            indoc! {"
+                [1, 2, 3]
+                [true, false]
+                0
+            "},
+            PinpValue::Int(0),
+        ),
+        (
+            indoc! {"
+                m = [1.5, 2.5; 3.5, 4.5]
+                m = [0.5, 0.5; 0.5, 0.5]
+                m[1, 1]
+            "},
+            PinpValue::Float(0.5),
+        ),
+    ]);
+}
+
+#[test]
+fn copies_shared_then_written_balance() {
+    all_balanced(&[
+        (
+            indoc! {"
+                a = [1, 2, 3]
+                b = a
+                c = b
+                a[1] + b[1] + c[1]
+            "},
+            PinpValue::Int(6),
+        ),
+        (
+            indoc! {"
+                a = [1, 2, 3]
+                b = a
+                b[0] = 9
+                a[0] = 8
+                b[1] += 10
+                c = a
+                c[0..1] = 0
+                a[0] + b[0] + b[1] + c[1]
+            "},
+            PinpValue::Int(8 + 9 + 12),
+        ),
+        (
+            indoc! {"
+                m = [1, 2; 3, 4]
+                n = m
+                n[0, 0] = 9
+                m[0, 0] + n[0, 0]
+            "},
+            PinpValue::Int(10),
+        ),
+        (
+            indoc! {"
+                a = [1, 2]
+                b = [3, 4]
+                a, b = b, a
+                a[0] = 30
+                a[0] + b[0]
+            "},
+            PinpValue::Int(31),
+        ),
+    ]);
+}
+
+#[test]
+fn temporary_arrays_balance() {
+    all_balanced(&[
+        ("[1, 2, 3][1]", PinpValue::Int(2)),
+        ("[1, 2, 3][0..1][1]", PinpValue::Int(2)),
+        (
+            indoc! {"
+                a = [1, 2, 3, 4]
+                s = a[1..2]
+                s[0] + s[1]
+            "},
+            PinpValue::Int(5),
+        ),
+        (
+            indoc! {"
+                m = [1, 2; 3, 4]
+                row = m[1, :]
+                row[0] + m[:, 1][0]
+            "},
+            PinpValue::Int(5),
+        ),
+        ("[i * i for i in 1..4][3]", PinpValue::Int(16)),
+        ("[1..5][4]", PinpValue::Int(5)),
+        ("identity(3, int)[2, 2]", PinpValue::Int(1)),
+        (
+            indoc! {"
+                a = [1, 2]
+                b = [3, 4]
+                c = true
+                (a if c else b)[0]
+            "},
+            PinpValue::Int(1),
+        ),
+    ]);
+}
+
+#[test]
+fn array_and_matrix_results_moved_to_the_host_balance() {
+    all_balanced(&[
+        (
+            "[1, 2, 3]",
+            PinpValue::Array(vec![
+                PinpValue::Int(1),
+                PinpValue::Int(2),
+                PinpValue::Int(3),
+            ]),
+        ),
+        (
+            indoc! {"
+                a = [1, 2]
+                b = a
+                b
+            "},
+            PinpValue::Array(vec![PinpValue::Int(1), PinpValue::Int(2)]),
+        ),
+        ("[true]", PinpValue::Array(vec![PinpValue::Bool(true)])),
+        (
+            indoc! {"
+                m = [1, 2; 3, 4]
+                m
+            "},
+            PinpValue::Matrix {
+                rows: 2,
+                cols: 2,
+                elements: [1, 2, 3, 4].map(PinpValue::Int).to_vec(),
+            },
+        ),
+    ]);
+}
+
+#[test]
+fn arrays_in_loops_balance() {
+    all_balanced(&[
+        (
+            indoc! {"
+                t = 0
+                for i in 1..50
+                    a = [i, i + 1]
+                    b = a
+                    b[0] = 0
+                    t += a[0] + b[1]
+                t
+            "},
+            PinpValue::Int((1..=50).map(|i| 2 * i + 1).sum()),
+        ),
+        (
+            indoc! {"
+                a = [0, 0, 0]
+                for i in 0..<3
+                    a[i] = i
+                add(v: int): void is
+                    ::a[0] += v
+                for v in a
+                    add(v)
+                a[0]
+            "},
+            PinpValue::Int(3),
+        ),
+        (
+            indoc! {"
+                t = 0
+                for k in 1..10
+                    for v in [k, k, k]
+                        t += v
+                t
+            "},
+            PinpValue::Int(3 * 55),
+        ),
+    ]);
+}
+
+#[test]
+fn for_over_arrays_left_by_break_continue_or_return_balance() {
+    all_balanced(&[
+        (
+            indoc! {"
+                a = [1, 2, 3, 4]
+                t = 0
+                for v in a
+                    if v == 2
+                        continue
+                    if v == 4
+                        break
+                    t += v
+                t
+            "},
+            PinpValue::Int(4),
+        ),
+        (
+            indoc! {"
+                m = [1, 2; 3, 4]
+                t = 0
+                for r, c, v in m @cells
+                    if c == 0
+                        continue @cells
+                    if r == 1
+                        break @cells
+                    t += v
+                t
+            "},
+            PinpValue::Int(2),
+        ),
+        (
+            indoc! {"
+                first_over(limit: int): int is
+                    a = [1, 5, 9]
+                    for v in a
+                        b = a
+                        if v > limit
+                            return v
+                    -1
+                first_over(4) + first_over(100)
+            "},
+            PinpValue::Int(4),
+        ),
+    ]);
+}
+
+#[test]
+fn arrays_in_functions_and_globals_rebound_in_them_balance() {
+    all_balanced(&[
+        (
+            indoc! {"
+                a = [1, 2]
+                f(): int is
+                    local = ::a
+                    local[0] = 50
+                    ::a = [7, 8]
+                    local[0]
+                f() + a[0]
+            "},
+            PinpValue::Int(57),
+        ),
+        (
+            indoc! {"
+                a = [1, 2]
+                old = a
+                rebind(): int is
+                    ::a = [10, 20]
+                    5
+                a[0] = rebind()
+                a[0] + a[1] + old[0]
+            "},
+            PinpValue::Int(26),
+        ),
+        (
+            indoc! {"
+                a = [1, 2]
+                rebind(): int is
+                    ::a = [10, 20]
+                    1
+                a[rebind()] += rebind()
+                a[1]
+            "},
+            PinpValue::Int(21),
+        ),
+        (
+            indoc! {"
+                a = [1, 2, 3]
+                rebind(v: int): void is
+                    ::a = [v, v, v]
+                t = 0
+                for v in a
+                    rebind(v)
+                    t += v
+                t + a[0]
+            "},
+            PinpValue::Int(6 + 3),
+        ),
+    ]);
+}
+
+#[test]
+fn an_array_slot_never_written_balances() {
+    all_balanced(&[(
+        indoc! {"
+            f(c: bool): int is
+                if c
+                    a = [1, 2]
+                    return a[0]
+                0
+            f(false) + f(true)
+        "},
+        PinpValue::Int(1),
+    )]);
+}
+
+#[test]
+fn strings_and_arrays_together_balance() {
+    let value = run_balanced(&format!(
+        indoc! {"
+            s = '{0}'
+            a = [s.len, 2]
+            b = a
+            b[1] = (s + s).len
+            a[0] + b[1]
+        "},
+        LONG
+    ));
+    assert_eq!(value, PinpValue::Int(3 * LONG.len() as i64));
 }

@@ -1033,3 +1033,288 @@ fn an_underscore_value_binder_runs_once_per_element() {
         3
     );
 }
+
+// --- value semantics: copies are independent (0021) ---------------------------------------
+
+/// The ints of an int-array result.
+fn ints(src: &str) -> Vec<i64> {
+    eval_array(src)
+        .into_iter()
+        .map(|value| match value {
+            PinpValue::Int(int) => int,
+            other => panic!("Expected Int, got {other:?}."),
+        })
+        .collect()
+}
+
+#[test]
+fn writing_a_copy_leaves_the_original_unchanged() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2, 3]
+            b = a
+            b[0] = 9
+            a
+        "}),
+        [1, 2, 3]
+    );
+}
+
+#[test]
+fn writing_the_original_leaves_the_copy_unchanged() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2, 3]
+            b = a
+            a[0] = 9
+            b
+        "}),
+        [1, 2, 3]
+    );
+}
+
+#[test]
+fn both_sides_written_keep_their_own_writes() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2, 3]
+            b = a
+            a[0] = 10
+            b[1] = 20
+            [a[0], a[1], b[0], b[1]]
+        "}),
+        [10, 2, 1, 20]
+    );
+}
+
+#[test]
+fn a_chain_of_copies_are_all_independent() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2]
+            b = a
+            c = b
+            b[0] = 5
+            c[1] = 6
+            [a[0], a[1], b[0], b[1], c[0], c[1]]
+        "}),
+        [1, 2, 5, 2, 1, 6]
+    );
+}
+
+#[test]
+fn compound_and_slice_fill_writes_to_a_copy_leave_the_original_unchanged() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2, 3]
+            b = a
+            b[0] += 100
+            c = a
+            c[1..2] = 0
+            [a[0], a[1], a[2], b[0], c[1], c[2]]
+        "}),
+        [1, 2, 3, 101, 0, 0]
+    );
+}
+
+#[test]
+fn a_copy_in_a_function_leaves_the_global_unchanged() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2]
+            f(): int is
+                local = ::a
+                local[0] = 50
+                local[0]
+            r = f()
+            [r, a[0]]
+        "}),
+        [50, 1]
+    );
+}
+
+#[test]
+fn a_global_written_through_double_colon_does_not_change_a_copy_of_it() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2]
+            b = a
+            f(): int is
+                ::a[0] = 7
+                0
+            f()
+            [a[0], b[0]]
+        "}),
+        [7, 1]
+    );
+}
+
+#[test]
+fn a_global_rebound_inside_an_element_writes_value_gets_the_write() {
+    // The value is computed first; the write goes to the array `a` names afterwards.
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2]
+            old = a
+            rebind(): int is
+                ::a = [10, 20]
+                5
+            a[0] = rebind()
+            [a[0], a[1], old[0]]
+        "}),
+        [5, 20, 1]
+    );
+}
+
+#[test]
+fn copies_made_in_a_loop_are_each_independent() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [0, 0, 0]
+            last = a
+            for i in 0..<3
+                copy = a
+                copy[i] = i + 1
+                last = copy
+            [a[0], a[1], a[2], last[0], last[1], last[2]]
+        "}),
+        [0, 0, 0, 0, 0, 3]
+    );
+}
+
+#[test]
+fn an_array_built_up_by_writes_in_a_loop() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [0, 0, 0, 0]
+            for i in 0..<4
+                a[i] = i * i
+            a
+        "}),
+        [0, 1, 4, 9]
+    );
+}
+
+#[test]
+fn modifying_an_array_inside_a_for_over_it_does_not_compile() {
+    let error = common::eval_result(indoc! {"
+        a = [1, 2, 3]
+        for v in a
+            a[0] = v
+        a[0]
+    "})
+    .expect_err("the write should be rejected");
+    assert!(
+        error.contains("Cannot modify `a` while a loop iterates over it."),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_for_finishes_its_walk_when_a_called_function_rebinds_the_array() {
+    // KI-0009: sema cannot see the write, so the loop's own reference keeps the walk intact.
+    assert_eq!(
+        eval_int(indoc! {"
+            a = [1, 2, 3]
+            poke(): void is
+                ::a[2] = 100
+            rebind(): void is
+                ::a = [10, 20, 30]
+            total = 0
+            for v in a
+                poke()
+                rebind()
+                total += v
+            total * 1000 + a[0] + a[2]
+        "}),
+        6 * 1000 + 10 + 30
+    );
+}
+
+#[test]
+fn an_element_written_by_a_called_function_during_the_walk_lands_in_the_new_copy() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2, 3]
+            bump(i: int): void is
+                ::a[i] += 10
+            for i, _ in a
+                bump(i)
+            a
+        "}),
+        [11, 12, 13]
+    );
+}
+
+#[test]
+fn the_index_idiom_updates_an_array_in_place() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2, 3]
+            for i in 0..<3
+                a[i] = a[i] * 2
+            a
+        "}),
+        [2, 4, 6]
+    );
+}
+
+#[test]
+fn a_swap_of_two_arrays() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2]
+            b = [3, 4]
+            a, b = b, a
+            a[0] = 30
+            [a[0], a[1], b[0], b[1]]
+        "}),
+        [30, 4, 1, 2]
+    );
+}
+
+#[test]
+fn an_if_expression_choosing_an_array_gives_a_copy() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2]
+            b = [3, 4]
+            c = a if a[0] < b[0] else b
+            c[0] = 99
+            [a[0], c[0]]
+        "}),
+        [1, 99]
+    );
+}
+
+#[test]
+fn bool_and_float_arrays_copy_too() {
+    assert!(eval_bool(indoc! {"
+        a = [true, false, true]
+        b = a
+        b[0] = false
+        a[0] and not b[0]
+    "}));
+    assert_eq!(
+        eval(indoc! {"
+            a = [1.5, 2.5]
+            b = a
+            b[1] += 1
+            a[1]
+        "}),
+        PinpValue::Float(2.5)
+    );
+}
+
+#[test]
+fn a_slice_of_a_copy_is_its_own_array() {
+    assert_eq!(
+        ints(indoc! {"
+            a = [1, 2, 3]
+            s = a[0..1]
+            s[0] = 9
+            [a[0], s[0], s[1]]
+        "}),
+        [1, 9, 2]
+    );
+}

@@ -2,7 +2,7 @@
 
 //! End-to-end `str` function arguments (0020): the values that reach a function, the caller's
 //! strings left untouched, and the argument shapes the ownership rules treat differently. The
-//! freeing of each shape is checked in `string_leaks.rs`.
+//! freeing of each shape is checked in `memory_leaks.rs`.
 
 mod common;
 use common::{eval_bool, eval_int, eval_str};

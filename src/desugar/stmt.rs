@@ -328,7 +328,7 @@ impl Desugarer<'_> {
         temporaries.last().map(|(temporary, _)| *temporary)
     }
 
-    /// Writes `value` to `binding`; a string with its ownership handled.
+    /// Writes `value` to `binding`; a managed value with its ownership handled.
     pub(super) fn write(
         &mut self,
         binding: Binding,
@@ -336,8 +336,8 @@ impl Desugarer<'_> {
         span: Span,
         out: &mut Vec<NodeId>,
     ) {
-        if self.binding_type(binding) == PinpType::Str {
-            return self.store_string(binding, value, span, out);
+        if ownership::is_managed(self.binding_type(binding)) {
+            return self.store_managed(binding, value, span, out);
         }
         let operation = match binding {
             Binding::Local(local_id) => Operation::WriteLocal { local_id, value },

@@ -35,6 +35,12 @@ fn element_size(element: ArrayElementType) -> i64 {
     }
 }
 
+/// The size of the elements of an array of `array_type`, its header aside.
+pub(super) fn array_bytes(array_type: PinpType) -> i64 {
+    let (element, dimensions) = shape(array_type);
+    dimensions.iter().product::<usize>() as i64 * element_size(element)
+}
+
 /// How a slice picks along one dimension.
 #[derive(Clone, Copy)]
 enum Selector {
@@ -62,11 +68,9 @@ impl FunctionEmitter<'_, '_> {
 
     /// Storage for an array of `array_type`, its elements zeroed or left unset.
     pub(super) fn emit_array_allocate(&mut self, array_type: PinpType, zeroed: bool) -> Value {
-        let (element, dimensions) = shape(array_type);
-        let bytes = dimensions.iter().product::<usize>() as i64 * element_size(element);
-        let size = self.builder.ins().iconst(I64, bytes);
+        let size = self.builder.ins().iconst(I64, array_bytes(array_type));
         let array = self
-            .call_runtime("pinp_alloc", &[I64], &[I64], &[size])
+            .call_runtime("pinp_array_allocate", &[I64], &[I64], &[size])
             .single();
         if zeroed {
             let zero = self.builder.ins().iconst(I8, 0);

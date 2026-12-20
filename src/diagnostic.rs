@@ -59,6 +59,8 @@ pub enum DiagnosticCode {
     UnknownLabel,
     /// A loop labelled like a loop it is inside.
     ShadowedLabel,
+    /// A write to an array inside the body of a `for` that walks it.
+    ModifiedWhileIterating,
 }
 
 /// Everything a rule is, in one row.
@@ -76,7 +78,7 @@ pub struct RuleInfo {
 impl DiagnosticCode {
     /// Every code, so the SARIF emitter can list the rules it might report and a test can hold the
     /// numbering to account.
-    pub const ALL: [DiagnosticCode; 16] = [
+    pub const ALL: &[DiagnosticCode] = &[
         DiagnosticCode::UnreachableCode,
         DiagnosticCode::DeadStore,
         DiagnosticCode::UnusedVariable,
@@ -93,6 +95,7 @@ impl DiagnosticCode {
         DiagnosticCode::ContinueOutsideLoop,
         DiagnosticCode::UnknownLabel,
         DiagnosticCode::ShadowedLabel,
+        DiagnosticCode::ModifiedWhileIterating,
     ];
 
     /// The rule's row. The accessors below read from here, so a variant is edited in one place.
@@ -192,6 +195,12 @@ impl DiagnosticCode {
                 code: "PINP3010",
                 name: "shadowed-label",
                 description: "Loop labels already naming an enclosing loop.",
+                severity: Severity::Error,
+            },
+            DiagnosticCode::ModifiedWhileIterating => RuleInfo {
+                code: "PINP3011",
+                name: "modified-while-iterating",
+                description: "Writes to an array inside a `for` that walks it.",
                 severity: Severity::Error,
             },
         }
@@ -340,6 +349,7 @@ mod tests {
         assert_eq!(DiagnosticCode::ContinueOutsideLoop.code(), "PINP3008");
         assert_eq!(DiagnosticCode::UnknownLabel.code(), "PINP3009");
         assert_eq!(DiagnosticCode::ShadowedLabel.code(), "PINP3010");
+        assert_eq!(DiagnosticCode::ModifiedWhileIterating.code(), "PINP3011");
         assert_eq!(DiagnosticCode::BreakAsValue.name(), "break-as-value");
         assert_eq!(DiagnosticCode::ContinueAsValue.name(), "continue-as-value");
         assert_eq!(
@@ -352,6 +362,10 @@ mod tests {
         );
         assert_eq!(DiagnosticCode::UnknownLabel.name(), "unknown-label");
         assert_eq!(DiagnosticCode::ShadowedLabel.name(), "shadowed-label");
+        assert_eq!(
+            DiagnosticCode::ModifiedWhileIterating.name(),
+            "modified-while-iterating"
+        );
 
         let codes: FxHashSet<&str> = DiagnosticCode::ALL.iter().map(|code| code.code()).collect();
         assert_eq!(
@@ -387,11 +401,12 @@ mod tests {
                 | DiagnosticCode::BreakOutsideLoop
                 | DiagnosticCode::ContinueOutsideLoop
                 | DiagnosticCode::UnknownLabel
-                | DiagnosticCode::ShadowedLabel => true,
+                | DiagnosticCode::ShadowedLabel
+                | DiagnosticCode::ModifiedWhileIterating => true,
             };
             assert!(listed);
         }
-        assert_eq!(DiagnosticCode::ALL.len(), 16);
+        assert_eq!(DiagnosticCode::ALL.len(), 17);
     }
 
     #[test]

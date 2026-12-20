@@ -5,4 +5,5 @@
 //! are resolved by the JIT's process-symbol search generator, the same path that finds
 //! `pinp_alloc`.
 
+pub mod array;
 pub mod string;

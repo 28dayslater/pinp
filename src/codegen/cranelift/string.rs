@@ -2,12 +2,13 @@
 
 //! Strings and the other runtime calls. A string is its 16-byte `PinpStr` descriptor, held as two
 //! words and passed by value; the runtime takes descriptors by address, so they are first stored
-//! in a stack slot. Strings are never freed on this backend yet.
+//! in a stack slot. Where strings and arrays are copied and freed is decided in the IR.
 
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types::I32;
 use cranelift_codegen::ir::{StackSlotData, StackSlotKind};
 
+use super::array::array_bytes;
 use super::value::int_condition;
 use super::*;
 use crate::ir::{List, RuntimeFunction};
@@ -59,6 +60,12 @@ impl FunctionEmitter<'_, '_> {
         function: RuntimeFunction,
         args: List<NodeId>,
     ) -> Words {
+        let first_type = self
+            .function
+            .arena
+            .items(args)
+            .first()
+            .map(|&arg| self.type_of(arg));
         let args = self.emit_arguments(args);
         match function {
             RuntimeFunction::StrConcat => {
@@ -92,6 +99,17 @@ impl FunctionEmitter<'_, '_> {
             RuntimeFunction::StrLength => {
                 let string = self.spill(&args);
                 self.call_runtime("pinp_str_len", &[I64], &[I64], &[string])
+            }
+            RuntimeFunction::ArrayRetain => {
+                self.call_runtime("pinp_array_retain", &[I64], &[I64], &args)
+            }
+            RuntimeFunction::ArrayRelease => {
+                self.call_runtime("pinp_array_release", &[I64], &[], &args)
+            }
+            RuntimeFunction::ArrayUnique => {
+                let array_type = first_type.expect("array_unique takes the array");
+                let bytes = self.builder.ins().iconst(I64, array_bytes(array_type));
+                self.call_runtime("pinp_array_unique", &[I64, I64], &[I64], &[args[0], bytes])
             }
             RuntimeFunction::MemInfo => self.call_runtime("pinp_meminfo", &[], &[], &[]),
         }

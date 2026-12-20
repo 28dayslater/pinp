@@ -54,6 +54,15 @@ pub enum RuntimeFunction {
     /// holds before its first write is harmless.
     StrFree,
     StrLength,
+    /// Raises an array's count and returns it: what storing an array another variable still owns
+    /// takes.
+    ArrayRetain,
+    /// Lowers an array's count, freeing it at zero, evaluated for its effect. Releasing the null
+    /// a variable holds before its first write is harmless.
+    ArrayRelease,
+    /// The array itself when nothing shares it, otherwise a copy of it: what an element write
+    /// takes first.
+    ArrayUnique,
     /// Prints the allocator's statistics.
     MemInfo,
 }
@@ -66,6 +75,9 @@ impl RuntimeFunction {
             RuntimeFunction::StrCopy => "str_copy",
             RuntimeFunction::StrFree => "str_free",
             RuntimeFunction::StrLength => "str_length",
+            RuntimeFunction::ArrayRetain => "array_retain",
+            RuntimeFunction::ArrayRelease => "array_release",
+            RuntimeFunction::ArrayUnique => "array_unique",
             RuntimeFunction::MemInfo => "meminfo",
         }
     }

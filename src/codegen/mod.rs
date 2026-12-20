@@ -6,6 +6,7 @@
 //! executed, [`PinpValue`] out.
 
 use crate::parser::{ArrayElementType, PinpType, parse};
+use crate::runtime::array::pinp_array_release;
 use crate::runtime::string::{PinpStr, pinp_str_free};
 use crate::sema::analyze;
 
@@ -79,7 +80,7 @@ impl PinpJit {
             return Err(msg);
         }
 
-        Ok(match self.result_type {
+        let value = match self.result_type {
             PinpType::Bool => PinpValue::Bool(result_buf[0] as u8 & 1 != 0),
             PinpType::Int => PinpValue::Int(result_buf[0] as i64),
             PinpType::Float => PinpValue::Float(f64::from_bits(result_buf[0])),
@@ -145,7 +146,13 @@ impl PinpJit {
                 }
                 PinpValue::Array(elements)
             }
-        })
+        };
+        // An array result was moved out too: release it once its elements are read.
+        if matches!(self.result_type, PinpType::Array(..) | PinpType::Matrix(..)) {
+            // SAFETY: the program handed its reference over; nothing else releases it.
+            unsafe { pinp_array_release(result_buf[0] as *mut u8) };
+        }
+        Ok(value)
     }
 
     /// Convenience: compile and run `src` in one call.
