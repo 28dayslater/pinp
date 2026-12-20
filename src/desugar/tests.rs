@@ -30,16 +30,34 @@ fn compile(src: &str) -> (crate::parser::ProgramAst<'_>, Program) {
     (ast, program)
 }
 
-/// The entry function's `result` section, unindented: what the program evaluates to.
+/// The entry function's `result` section, unindented: what the program evaluates to. A result
+/// saved in a temporary ahead of the exit frees is followed to the value written there.
 fn result_of(src: &str) -> String {
     let printed = desugared(src);
-    let (_, result) = printed
+    let (body, result) = printed
         .rsplit_once("result\n")
         .expect("The program has a result.");
-    result
+    let unindented = |text: &str, depth: usize| -> String {
+        text.lines()
+            .map(|line| format!("{}\n", &line[depth.min(line.len())..]))
+            .collect()
+    };
+    let saved = result
+        .trim()
+        .strip_prefix("read_local ")
+        .and_then(|rest| rest.split_once(':'))
+        .map(|(local, _)| local)
+        .filter(|local| !local.contains(' '));
+    let Some(local) = saved else {
+        return unindented(result, 2);
+    };
+    let write = format!("  write_local {local}\n");
+    let (_, value) = body.rsplit_once(&write).expect("The temporary is written.");
+    let value: Vec<&str> = value
         .lines()
-        .map(|line| format!("{}\n", line.strip_prefix("  ").unwrap_or(line)))
-        .collect()
+        .take_while(|line| line.starts_with("    "))
+        .collect();
+    unindented(&value.join("\n"), 4)
 }
 
 // ---------------------------------------------------------------------------
@@ -1297,7 +1315,8 @@ fn a_variable_index_counts_negatives_from_the_end_then_is_checked() {
 
 #[test]
 fn an_index_that_is_not_a_plain_read_is_computed_once() {
-    // Computing the index is a statement, so the array read ahead of it is saved first.
+    // Computing the index is a statement; the array read ahead of it is not saved, since only a
+    // call could change it.
     assert_eq!(
         desugared(indoc! {"
             a = [10, 20, 30]
@@ -1308,8 +1327,11 @@ fn an_index_that_is_not_a_plain_read_is_computed_once() {
             function f0 (0 parameters), structured
             locals
               l0: int
-              l1: int[3]
+              l1: int
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[3]
               write_global g0 a
                 array_new: int[3]
                   constant 10: int
@@ -1317,23 +1339,26 @@ fn an_index_that_is_not_a_plain_read_is_computed_once() {
                   constant 30: int
               write_global g1 i
                 constant 1: int
-              write_local l1
-                read_global g0 a: int[3]
               write_local l0
                 add: int
                   read_global g1 i: int
                   constant 1: int
+              write_local l1
+                element_get checked: int
+                  read_global g0 a: int[3]
+                  select: int
+                    less: bool
+                      read_local l0: int
+                      constant 0: int
+                    add: int
+                      read_local l0: int
+                      constant 3: int
+                    read_local l0: int
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[3]
             result
-              element_get checked: int
-                read_local l1: int[3]
-                select: int
-                  less: bool
-                    read_local l0: int
-                    constant 0: int
-                  add: int
-                    read_local l0: int
-                    constant 3: int
-                  read_local l0: int
+              read_local l1: int
         "}
     );
 }
@@ -1389,13 +1414,21 @@ fn an_element_assignment_converts_to_the_element_type() {
         "}),
         indoc! {"
             function f0 (0 parameters), structured
+            locals
+              l0: float[2]
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: float[2]
               write_global g0 a
                 array_new: float[2]
                   constant 1.5: float
                   constant 2.5: float
               write_global g1 i
                 constant 1: int
+              write_global g0 a
+                runtime_call array_unique: float[2]
+                  read_global g0 a: float[2]
               element_set checked
                 read_global g0 a: float[2]
                 select: int
@@ -1408,8 +1441,14 @@ fn an_element_assignment_converts_to_the_element_type() {
                   read_global g1 i: int
                 convert: float
                   constant 3: int
+              write_local l0
+                runtime_call array_retain: float[2]
+                  read_global g0 a: float[2]
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: float[2]
             result
-              read_global g0 a: float[2]
+              read_local l0: float[2]
         "}
     );
 }
@@ -1427,9 +1466,11 @@ fn an_element_assignment_saves_the_array_and_index_before_hoisted_code() {
             function f0 (0 parameters), structured
             locals
               l0: int
-              l1: int[2]
-              l2: int
+              l1: int
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
               write_global g0 a
                 array_new: int[2]
                   constant 1: int
@@ -1439,8 +1480,6 @@ fn an_element_assignment_saves_the_array_and_index_before_hoisted_code() {
               write_global g2 c
                 constant true: bool
               write_local l1
-                read_global g0 a: int[2]
-              write_local l2
                 select: int
                   less: bool
                     read_global g1 i: int
@@ -1457,10 +1496,16 @@ fn an_element_assignment_saves_the_array_and_index_before_hoisted_code() {
                 else
                   write_local l0
                     constant 4: int
+              write_global g0 a
+                runtime_call array_unique: int[2]
+                  read_global g0 a: int[2]
               element_set checked
-                read_local l1: int[2]
-                read_local l2: int
+                read_global g0 a: int[2]
+                read_local l1: int
                 read_local l0: int
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
         "}
     );
 }
@@ -1478,9 +1523,12 @@ fn a_compound_element_assignment_evaluates_the_array_and_index_once() {
         indoc! {"
             function f0 (0 parameters), structured
             locals
-              l0: int[2]
-              l1: int
+              l0: int
+              l1: int[2]
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
               write_global g0 a
                 array_new: int[2]
                   constant 1: int
@@ -1488,8 +1536,6 @@ fn a_compound_element_assignment_evaluates_the_array_and_index_once() {
               write_global g1 i
                 constant 0: int
               write_local l0
-                read_global g0 a: int[2]
-              write_local l1
                 select: int
                   less: bool
                     read_global g1 i: int
@@ -1498,16 +1544,25 @@ fn a_compound_element_assignment_evaluates_the_array_and_index_once() {
                     read_global g1 i: int
                     constant 2: int
                   read_global g1 i: int
+              write_global g0 a
+                runtime_call array_unique: int[2]
+                  read_global g0 a: int[2]
               element_set
-                read_local l0: int[2]
-                read_local l1: int
+                read_global g0 a: int[2]
+                read_local l0: int
                 add: int
                   element_get checked: int
-                    read_local l0: int[2]
-                    read_local l1: int
+                    read_global g0 a: int[2]
+                    read_local l0: int
                   constant 5: int
+              write_local l1
+                runtime_call array_retain: int[2]
+                  read_global g0 a: int[2]
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
             result
-              read_global g0 a: int[2]
+              read_local l1: int[2]
         "}
     );
 }
@@ -1525,41 +1580,51 @@ fn a_compound_element_assignment_reads_the_element_before_hoisted_code() {
         indoc! {"
             function f0 (0 parameters), structured
             locals
-              l0: float[1]
+              l0: int
               l1: int
-              l2: int
-              l3: float
+              l2: float
+              l3: float[1]
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 f: float[1]
               write_global g0 f
                 array_new: float[1]
                   constant 1.5: float
               write_global g1 c
                 constant true: bool
               write_local l0
-                read_global g0 f: float[1]
-              write_local l1
                 constant 0: int
-              write_local l3
+              write_local l2
                 element_get: float
-                  read_local l0: float[1]
-                  read_local l1: int
+                  read_global g0 f: float[1]
+                  read_local l0: int
               if
                 read_global g1 c: bool
                 then
-                  write_local l2
+                  write_local l1
                     constant 1: int
                 else
-                  write_local l2
+                  write_local l1
                     constant 2: int
+              write_global g0 f
+                runtime_call array_unique: float[1]
+                  read_global g0 f: float[1]
               element_set
-                read_local l0: float[1]
-                read_local l1: int
+                read_global g0 f: float[1]
+                read_local l0: int
                 add: float
-                  read_local l3: float
+                  read_local l2: float
                   convert: float
-                    read_local l2: int
+                    read_local l1: int
+              write_local l3
+                runtime_call array_retain: float[1]
+                  read_global g0 f: float[1]
+              evaluate
+                runtime_call array_release
+                  read_global g0 f: float[1]
             result
-              read_global g0 f: float[1]
+              read_local l3: float[1]
         "}
     );
 }
@@ -1577,7 +1642,11 @@ fn a_slice_assignment_fills_the_slice_with_one_value() {
             locals
               l0: int
               l1: int
+              l2: int[4]
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[4]
               write_global g0 a
                 array_new: int[4]
                   constant 1: int
@@ -1587,6 +1656,9 @@ fn a_slice_assignment_fills_the_slice_with_one_value() {
               write_local l0
                 convert: int
                   constant true: bool
+              write_global g0 a
+                runtime_call array_unique: int[4]
+                  read_global g0 a: int[4]
               counted_loop l1
                 range inclusive: range
                   constant 1: int
@@ -1596,8 +1668,14 @@ fn a_slice_assignment_fills_the_slice_with_one_value() {
                     read_global g0 a: int[4]
                     read_local l1: int
                     read_local l0: int
+              write_local l2
+                runtime_call array_retain: int[4]
+                  read_global g0 a: int[4]
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[4]
             result
-              read_global g0 a: int[4]
+              read_local l2: int[4]
         "}
     );
 }
@@ -1620,6 +1698,9 @@ fn a_for_over_an_array_reads_each_element_into_the_loop_variable() {
             body
               write_global g0 total
                 constant 0: int
+              evaluate
+                runtime_call array_release
+                  read_local l0: int[2]
               write_local l0
                 array_new: int[2]
                   constant 3: int
@@ -1637,6 +1718,9 @@ fn a_for_over_an_array_reads_each_element_into_the_loop_variable() {
                     add: int
                       read_global g0 total: int
                       read_local l2 v: int
+              evaluate
+                runtime_call array_release
+                  read_local l0: int[2]
             result
               read_global g0 total: int
         "}
@@ -1660,14 +1744,21 @@ fn a_for_with_an_index_binder_counts_with_it() {
               l1 i: int
               l2 v: int
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
               write_global g0 a
                 array_new: int[2]
                   constant 5: int
                   constant 6: int
               write_global g1 s
                 constant 0: int
+              evaluate
+                runtime_call array_release
+                  read_local l0: int[2]
               write_local l0
-                read_global g0 a: int[2]
+                runtime_call array_retain: int[2]
+                  read_global g0 a: int[2]
               counted_loop l1 i
                 range up_exclusive: range
                   constant 0: int
@@ -1683,6 +1774,12 @@ fn a_for_with_an_index_binder_counts_with_it() {
                       multiply: int
                         read_local l1 i: int
                         read_local l2 v: int
+              evaluate
+                runtime_call array_release
+                  read_local l0: int[2]
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
             result
               read_global g1 s: int
         "}
@@ -1974,6 +2071,9 @@ fn a_matrix_element_assignment_wraps_both_indices() {
         indoc! {"
             function f0 (0 parameters), structured
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 m: float[2x2]
               write_global g0 m
                 array_new: float[2x2]
                   constant 1.5: float
@@ -1982,6 +2082,9 @@ fn a_matrix_element_assignment_wraps_both_indices() {
                   constant 4.5: float
               write_global g1 r
                 constant 0: int
+              write_global g0 m
+                runtime_call array_unique: float[2x2]
+                  read_global g0 m: float[2x2]
               element_set checked
                 read_global g0 m: float[2x2]
                 select: int
@@ -1995,6 +2098,9 @@ fn a_matrix_element_assignment_wraps_both_indices() {
                 constant 1: int
                 convert: float
                   constant 7: int
+              evaluate
+                runtime_call array_release
+                  read_global g0 m: float[2x2]
         "}
     );
 }
@@ -2010,10 +2116,13 @@ fn a_compound_matrix_element_assignment_evaluates_the_matrix_and_indices_once() 
         indoc! {"
             function f0 (0 parameters), structured
             locals
-              l0: int[2x2]
+              l0: int
               l1: int
-              l2: int
+              l2: int[2x2]
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 m: int[2x2]
               write_global g0 m
                 array_new: int[2x2]
                   constant 1: int
@@ -2021,23 +2130,30 @@ fn a_compound_matrix_element_assignment_evaluates_the_matrix_and_indices_once() 
                   constant 3: int
                   constant 4: int
               write_local l0
-                read_global g0 m: int[2x2]
-              write_local l1
                 constant 1: int
-              write_local l2
+              write_local l1
                 constant 0: int
+              write_global g0 m
+                runtime_call array_unique: int[2x2]
+                  read_global g0 m: int[2x2]
               element_set
-                read_local l0: int[2x2]
+                read_global g0 m: int[2x2]
+                read_local l0: int
                 read_local l1: int
-                read_local l2: int
                 multiply: int
                   element_get: int
-                    read_local l0: int[2x2]
+                    read_global g0 m: int[2x2]
+                    read_local l0: int
                     read_local l1: int
-                    read_local l2: int
                   constant 5: int
+              write_local l2
+                runtime_call array_retain: int[2x2]
+                  read_global g0 m: int[2x2]
+              evaluate
+                runtime_call array_release
+                  read_global g0 m: int[2x2]
             result
-              read_global g0 m: int[2x2]
+              read_local l2: int[2x2]
         "}
     );
 }
@@ -2060,6 +2176,9 @@ fn a_for_over_a_matrix_nests_a_row_loop_and_a_column_loop() {
               l2: int
               l3 v: int
             body
+              evaluate
+                runtime_call array_release
+                  read_global g0 m: int[2x2]
               write_global g0 m
                 array_new: int[2x2]
                   constant 1: int
@@ -2068,8 +2187,12 @@ fn a_for_over_a_matrix_nests_a_row_loop_and_a_column_loop() {
                   constant 4: int
               write_global g1 total
                 constant 0: int
+              evaluate
+                runtime_call array_release
+                  read_local l0: int[2x2]
               write_local l0
-                read_global g0 m: int[2x2]
+                runtime_call array_retain: int[2x2]
+                  read_global g0 m: int[2x2]
               counted_loop l1
                 range up_exclusive: range
                   constant 0: int
@@ -2089,6 +2212,12 @@ fn a_for_over_a_matrix_nests_a_row_loop_and_a_column_loop() {
                         add: int
                           read_global g1 total: int
                           read_local l3 v: int
+              evaluate
+                runtime_call array_release
+                  read_local l0: int[2x2]
+              evaluate
+                runtime_call array_release
+                  read_global g0 m: int[2x2]
             result
               read_global g1 total: int
         "}
@@ -3408,4 +3537,379 @@ fn a_copied_argument_is_taken_before_a_later_argument_calls_a_function() {
               read_local l0: int
         "#}
     );
+}
+
+// ---------------------------------------------------------------------------
+// Array memory (0021)
+// ---------------------------------------------------------------------------
+
+/// Whether `text` holds `lines` consecutively, each spelled with its own indentation.
+fn has_lines(text: &str, lines: &[&str]) -> bool {
+    text.contains(&lines.join("\n"))
+}
+
+#[test]
+fn an_array_store_releases_the_old_value_and_a_literal_is_moved() {
+    assert_eq!(
+        desugared(indoc! {"
+            a = [1, 2]
+            0
+        "}),
+        indoc! {"
+            function f0 (0 parameters), structured
+            body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
+              write_global g0 a
+                array_new: int[2]
+                  constant 1: int
+                  constant 2: int
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
+            result
+              constant 0: int
+        "}
+    );
+}
+
+#[test]
+fn storing_a_borrowed_array_retains_it() {
+    assert_eq!(
+        desugared(indoc! {"
+            a = [1, 2]
+            b = a
+            0
+        "}),
+        indoc! {"
+            function f0 (0 parameters), structured
+            body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
+              write_global g0 a
+                array_new: int[2]
+                  constant 1: int
+                  constant 2: int
+              evaluate
+                runtime_call array_release
+                  read_global g1 b: int[2]
+              write_global g1 b
+                runtime_call array_retain: int[2]
+                  read_global g0 a: int[2]
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
+              evaluate
+                runtime_call array_release
+                  read_global g1 b: int[2]
+            result
+              constant 0: int
+        "}
+    );
+}
+
+#[test]
+fn an_element_write_makes_the_array_unique_first() {
+    assert_eq!(
+        desugared(indoc! {"
+            a = [1, 2]
+            a[0] = 9
+            0
+        "}),
+        indoc! {"
+            function f0 (0 parameters), structured
+            body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
+              write_global g0 a
+                array_new: int[2]
+                  constant 1: int
+                  constant 2: int
+              write_global g0 a
+                runtime_call array_unique: int[2]
+                  read_global g0 a: int[2]
+              element_set
+                read_global g0 a: int[2]
+                constant 0: int
+                constant 9: int
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
+            result
+              constant 0: int
+        "}
+    );
+}
+
+#[test]
+fn a_compound_element_write_reads_and_writes_through_the_variable() {
+    assert_eq!(
+        desugared(indoc! {"
+            a = [1, 2]
+            i = 0
+            a[i] += 5
+            a
+        "}),
+        indoc! {"
+            function f0 (0 parameters), structured
+            locals
+              l0: int
+              l1: int[2]
+            body
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
+              write_global g0 a
+                array_new: int[2]
+                  constant 1: int
+                  constant 2: int
+              write_global g1 i
+                constant 0: int
+              write_local l0
+                select: int
+                  less: bool
+                    read_global g1 i: int
+                    constant 0: int
+                  add: int
+                    read_global g1 i: int
+                    constant 2: int
+                  read_global g1 i: int
+              write_global g0 a
+                runtime_call array_unique: int[2]
+                  read_global g0 a: int[2]
+              element_set
+                read_global g0 a: int[2]
+                read_local l0: int
+                add: int
+                  element_get checked: int
+                    read_global g0 a: int[2]
+                    read_local l0: int
+                  constant 5: int
+              write_local l1
+                runtime_call array_retain: int[2]
+                  read_global g0 a: int[2]
+              evaluate
+                runtime_call array_release
+                  read_global g0 a: int[2]
+            result
+              read_local l1: int[2]
+        "}
+    );
+}
+
+#[test]
+fn an_element_write_unshares_after_its_hoisted_value() {
+    let printed = desugared(indoc! {"
+        a = [1, 2]
+        c = true
+        a[0] = 3 if c else 4
+        0
+    "});
+    let unique = printed.find("array_unique").expect("the write unshares");
+    let hoisted_if = printed.find("\n  if\n").expect("the value is hoisted");
+    assert!(hoisted_if < unique, "{printed}");
+}
+
+#[test]
+fn arrays_a_construct_fills_itself_are_neither_unshared_nor_retained() {
+    for src in [
+        "[i * 2 for i in 1..3]",
+        "[1..3]",
+        "identity(2, int)",
+        "[x / 2 for x: float in 1..3]",
+    ] {
+        let printed = desugared(src);
+        assert!(!printed.contains("array_unique"), "{printed}");
+        assert!(!printed.contains("array_retain"), "{printed}");
+    }
+}
+
+#[test]
+fn an_owned_array_read_by_an_element_get_is_released_after() {
+    assert_eq!(
+        desugared("[1, 2, 3][1]"),
+        indoc! {"
+            function f0 (0 parameters), structured
+            locals
+              l0: int[3]
+              l1: int
+            body
+              write_local l0
+                array_new: int[3]
+                  constant 1: int
+                  constant 2: int
+                  constant 3: int
+              write_local l1
+                element_get: int
+                  read_local l0: int[3]
+                  constant 1: int
+              evaluate
+                runtime_call array_release
+                  read_local l0: int[3]
+            result
+              read_local l1: int
+        "}
+    );
+}
+
+#[test]
+fn an_owned_array_sliced_is_released_after_and_the_slice_is_moved_out() {
+    let printed = desugared("[1, 2, 3][0..1]");
+    assert!(
+        has_lines(
+            &printed,
+            &[
+                "  evaluate",
+                "    runtime_call array_release",
+                "      read_local l0: int[3]",
+            ]
+        ),
+        "{printed}"
+    );
+    assert!(!printed.contains("array_retain"), "{printed}");
+}
+
+#[test]
+fn a_discarded_array_is_released_at_once() {
+    assert_eq!(
+        desugared(indoc! {"
+            [1, 2]
+            0
+        "}),
+        indoc! {"
+            function f0 (0 parameters), structured
+            body
+              evaluate
+                runtime_call array_release
+                  array_new: int[2]
+                    constant 1: int
+                    constant 2: int
+            result
+              constant 0: int
+        "}
+    );
+}
+
+#[test]
+fn a_function_releases_its_array_locals() {
+    let source = indoc! {"
+        f(): int is
+            a = [1, 2]
+            a[0]
+        f()
+    "};
+    assert_eq!(
+        function_text(source, 0),
+        indoc! {"
+            function f0 f (0 parameters), structured
+            locals
+              l0 a: int[2]
+              l1: int
+            body
+              evaluate
+                runtime_call array_release
+                  read_local l0 a: int[2]
+              write_local l0 a
+                array_new: int[2]
+                  constant 1: int
+                  constant 2: int
+              write_local l1
+                element_get: int
+                  read_local l0 a: int[2]
+                  constant 0: int
+              evaluate
+                runtime_call array_release
+                  read_local l0 a: int[2]
+            result
+              read_local l1: int
+        "}
+    );
+}
+
+#[test]
+fn a_for_source_is_retained_into_a_slot_released_at_the_end() {
+    let printed = desugared(indoc! {"
+        a = [1, 2]
+        t = 0
+        for v in a
+            t += v
+        t
+    "});
+    assert!(
+        has_lines(
+            &printed,
+            &[
+                "  evaluate",
+                "    runtime_call array_release",
+                "      read_local l0: int[2]",
+                "  write_local l0",
+                "    runtime_call array_retain: int[2]",
+                "      read_global g0 a: int[2]",
+            ]
+        ),
+        "{printed}"
+    );
+    let (_, after_loop) = printed.rsplit_once("counted_loop").unwrap();
+    assert!(
+        has_lines(
+            after_loop,
+            &[
+                "    runtime_call array_release",
+                "      read_local l0: int[2]"
+            ]
+        ),
+        "{printed}"
+    );
+}
+
+#[test]
+fn a_matrix_is_managed_like_an_array() {
+    let printed = desugared(indoc! {"
+        m = [1, 2; 3, 4]
+        n = m
+        n[0, 1] = 9
+        0
+    "});
+    for expected in [
+        "runtime_call array_retain: int[2x2]",
+        "runtime_call array_unique: int[2x2]",
+        "runtime_call array_release",
+    ] {
+        assert!(printed.contains(expected), "{expected}:\n{printed}");
+    }
+}
+
+#[test]
+fn an_element_write_computes_a_calling_value_or_index_before_unsharing() {
+    // Inside the write the call would run after `array_unique`, and rebinding `::a` there would
+    // free the array being written.
+    for src in [
+        indoc! {"
+            a = [1, 2]
+            f(): int is 5
+            a[0] = f()
+            0
+        "},
+        indoc! {"
+            a = [1, 2]
+            f(): int is 1
+            a[f()] = 5
+            0
+        "},
+        indoc! {"
+            a = [1, 2]
+            f(): int is 5
+            a[0] += f()
+            0
+        "},
+    ] {
+        let printed = desugared(src);
+        let entry = printed.rsplit_once("function f").unwrap().1;
+        let call = entry.find("call f0 f").expect("the call is in the entry");
+        let unique = entry.find("array_unique").expect("the write unshares");
+        assert!(call < unique, "{entry}");
+    }
 }

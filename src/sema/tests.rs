@@ -4287,3 +4287,399 @@ fn a_str_parameter_is_not_a_range_to_iterate() {
         SemaErrorKind::Type(_)
     ));
 }
+
+// --- Modifying an array while a `for` walks it (0021) ----------------------------------------
+
+fn modified_while_iterating(name: &str) -> SemaErrorKind {
+    coded(
+        DiagnosticCode::ModifiedWhileIterating,
+        &format!("Cannot modify `{name}` while a loop iterates over it."),
+    )
+}
+
+#[test]
+fn every_write_to_the_walked_array_is_rejected() {
+    for write in [
+        "a[0] = 100",
+        "a[2] += 1",
+        "a[0..1] = 0",
+        "a = [4, 5, 6]",
+        "a, b = b, a",
+        "b, a = a, b",
+        "b = a = [4, 5, 6]",
+        "a = b = [4, 5, 6]",
+        "::a[0] = 100",
+        "::a[1] *= 2",
+        "::a = [4, 5, 6]",
+    ] {
+        let src = format!(
+            indoc! {"
+                a = [1, 2, 3]
+                b = [7, 8, 9]
+                for v in a
+                    {}
+            "},
+            write
+        );
+        assert_eq!(
+            sema_error(&src),
+            modified_while_iterating("a"),
+            "in:\n{src}"
+        );
+    }
+}
+
+#[test]
+fn the_rule_holds_for_every_binder_form() {
+    for src in [
+        indoc! {"
+            a = [1, 2, 3]
+            for i, v in a
+                a[i] = v * 2
+        "},
+        indoc! {"
+            a = [1, 2, 3]
+            for _, _ in a
+                a = [0, 0, 0]
+        "},
+        indoc! {"
+            a = [1, 2; 3, 4]
+            for v in a
+                a[0, 0] = v
+        "},
+        indoc! {"
+            a = [1, 2; 3, 4]
+            for r, c, v in a
+                a[r, c] += 1
+        "},
+        indoc! {"
+            a = [1, 2; 3, 4]
+            for r, c, v in a
+                a = [5, 6; 7, 8]
+        "},
+    ] {
+        assert_eq!(sema_error(src), modified_while_iterating("a"), "in:\n{src}");
+    }
+}
+
+#[test]
+fn a_write_at_any_depth_of_the_body_is_rejected() {
+    for src in [
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                if v > 1
+                    a[0] = v
+        "},
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                if v > 1
+                    v
+                else
+                    a[0] = v
+        "},
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                n = 0
+                while n < v
+                    a[0] = n
+                    n += 1
+        "},
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                for i in 0..<3
+                    a[i] = v
+        "},
+        indoc! {"
+            a = [1, 2, 3]
+            b = [4, 5]
+            for v in a
+                for w in b
+                    a[0] = w
+        "},
+        // The inner loop walks the same array; the write is inside both.
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                for w in a
+                    a[0] = v + w
+        "},
+        // An `if` used as a value is still part of the body.
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                x = if v > 1
+                    a[0] = v
+                    1
+                else
+                    2
+        "},
+        // A labelled loop, written after a `continue` in a branch.
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a @walk
+                if v == 1
+                    continue @walk
+                a[1] = v
+        "},
+    ] {
+        assert_eq!(sema_error(src), modified_while_iterating("a"), "in:\n{src}");
+    }
+}
+
+#[test]
+fn an_outer_loop_protects_its_array_inside_an_inner_loop_over_another() {
+    assert_eq!(
+        sema_error(indoc! {"
+            outer = [1, 2]
+            inner = [3, 4]
+            for v in outer
+                for w in inner
+                    inner2 = [w]
+                    outer = [v, w]
+        "}),
+        modified_while_iterating("outer")
+    );
+}
+
+#[test]
+fn the_walked_array_is_named_in_the_message() {
+    assert_eq!(
+        sema_error(indoc! {"
+            rows = [1, 2, 3]
+            for v in rows
+                rows[0] = v
+        "}),
+        modified_while_iterating("rows")
+    );
+}
+
+#[test]
+fn in_a_function_both_a_local_and_a_global_source_are_protected() {
+    for (src, name) in [
+        (
+            indoc! {"
+                f(): int is
+                    local = [1, 2, 3]
+                    for v in local
+                        local[0] = v
+                    0
+                f()
+            "},
+            "local",
+        ),
+        (
+            indoc! {"
+                a = [1, 2, 3]
+                f(): int is
+                    for v in ::a
+                        ::a[0] = v
+                    0
+                f()
+            "},
+            "a",
+        ),
+        (
+            indoc! {"
+                a = [1, 2, 3]
+                f(): int is
+                    for v in ::a
+                        ::a = [4, 5, 6]
+                    0
+                f()
+            "},
+            "a",
+        ),
+        // Two binders, written in a nested `if`.
+        (
+            indoc! {"
+                a = [1, 2, 3]
+                f(limit: int): void is
+                    for i, v in ::a
+                        if v > limit
+                            ::a[i] = limit
+                f(1)
+            "},
+            "a",
+        ),
+    ] {
+        assert_eq!(
+            sema_error(src),
+            modified_while_iterating(name),
+            "in:\n{src}"
+        );
+    }
+}
+
+#[test]
+fn a_global_walked_at_the_top_level_is_protected_under_both_spellings() {
+    for src in [
+        indoc! {"
+            a = [1, 2, 3]
+            for v in ::a
+                a[0] = v
+        "},
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                ::a[0] = v
+        "},
+    ] {
+        assert_eq!(sema_error(src), modified_while_iterating("a"), "in:\n{src}");
+    }
+}
+
+#[test]
+fn writes_outside_the_walked_binding_are_accepted() {
+    for src in [
+        // After the loop.
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                v
+            a[0] = 100
+            a = [4, 5, 6]
+        "},
+        // Before the loop.
+        indoc! {"
+            a = [1, 2, 3]
+            a[0] = 0
+            for v in a
+                v
+        "},
+        // A copy of the walked array.
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                b = a
+                b[0] = v
+        "},
+        // Another array.
+        indoc! {"
+            a = [1, 2, 3]
+            total = [0]
+            for v in a
+                total[0] += v
+        "},
+        // The source is a slice: a fresh array with no name, so the array it came from is free.
+        indoc! {"
+            a = [1, 2, 3]
+            for v in a[0..1]
+                a[2] = v
+                a = [4, 5, 6]
+        "},
+        // The source is a literal.
+        indoc! {"
+            a = [1, 2, 3]
+            for v in [1, 2]
+                a[0] = v
+        "},
+        // In-place update through the indices, the idiom the rule points to.
+        indoc! {"
+            a = [1, 2, 3]
+            for i in 0..<3
+                a[i] = a[i] * 2
+        "},
+        // A range variable is evaluated once; reassigning it does not disturb the walk.
+        indoc! {"
+            r = 1..3
+            for i in r
+                r = 5..9
+        "},
+        // Writing a scalar in the body.
+        indoc! {"
+            a = [1, 2, 3]
+            total = 0
+            for v in a
+                total += v
+        "},
+        // Sibling loops: the first loop's protection ends with it.
+        indoc! {"
+            a = [1, 2, 3]
+            b = [4, 5, 6]
+            for v in a
+                b[0] = v
+            for w in b
+                a[0] = w
+        "},
+        // An inner loop over another array ends; the outer one only protects its own.
+        indoc! {"
+            a = [1, 2, 3]
+            b = [4, 5, 6]
+            for v in a
+                for w in b
+                    w
+                b[0] = v
+        "},
+    ] {
+        accepted(src);
+    }
+}
+
+#[test]
+fn a_function_local_and_a_global_of_the_same_name_are_different_bindings() {
+    for src in [
+        // Walks the global; writes a local `a`, which is a new binding in the function.
+        indoc! {"
+            a = [1, 2, 3]
+            f(): int is
+                for v in ::a
+                    a = [v]
+                0
+            f()
+        "},
+        // Walks a local `a`; writes the global.
+        indoc! {"
+            a = [1, 2, 3]
+            f(): int is
+                a = [7, 8]
+                for v in a
+                    ::a[0] = v
+                    ::a = [4, 5, 6]
+                0
+            f()
+        "},
+        // A loop in one function does not reach into another.
+        indoc! {"
+            a = [1, 2, 3]
+            g(): void is
+                ::a[0] = 9
+            f(): int is
+                for v in ::a
+                    v
+                g()
+                0
+            f()
+        "},
+    ] {
+        accepted(src);
+    }
+}
+
+#[test]
+fn a_function_called_from_the_body_may_still_write_the_walked_global() {
+    // KI-0009: sema checks only the body itself. The loop retains its source, so this is safe.
+    accepted(indoc! {"
+        a = [1, 2, 3]
+        poke(): void is
+            ::a[0] = 100
+            ::a = [4, 5, 6]
+        for v in a
+            poke()
+    "});
+}
+
+#[test]
+fn modifying_while_iterating_carries_its_code() {
+    assert_eq!(
+        sema_code(indoc! {"
+            a = [1, 2, 3]
+            for v in a
+                a[0] = v
+        "}),
+        DiagnosticCode::ModifiedWhileIterating
+    );
+}

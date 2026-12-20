@@ -7,7 +7,7 @@ adding. Ideas, not commitments; each gets a spec entry when it is taken up.
 
 - **IR corpus check:** every end-to-end program is desugared, flattened, and verified at both
   levels.
-- **Leak balance:** `tests/string_leaks.rs` checks the allocator's own counters after every
+- **Leak balance:** `tests/memory_leaks.rs` checks the allocator's own counters after every
   program — each allocation freed exactly once.
 
 While the LLVM backend existed (0017-C to G), every end-to-end program also ran on both backends,

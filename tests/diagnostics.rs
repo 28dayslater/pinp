@@ -590,6 +590,28 @@ fn a_shadowing_label_points_at_the_inner_label() {
 }
 
 #[test]
+fn modifying_a_walked_array_points_at_the_written_name() {
+    let src = indoc! {"
+        rows = [1, 2, 3]
+        for v in rows
+            total = v
+            rows[0] = v
+    "};
+    assert_eq!(sema_failure(src), (4, 5, "rows".to_string()));
+    assert_eq!(
+        sema_rendered(src),
+        "4:5: error[PINP3011]: Cannot modify `rows` while a loop iterates over it."
+    );
+    let src = indoc! {"
+        a = [1, 2]
+        for i, v in a
+            if v > 1
+                a = [0, 0]
+    "};
+    assert_eq!(sema_failure(src), (4, 9, "a".to_string()));
+}
+
+#[test]
 fn a_stray_at_sign_points_at_itself() {
     let src = indoc! {"
         for i in 1..3 @

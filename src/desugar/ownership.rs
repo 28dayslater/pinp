@@ -1,36 +1,55 @@
 // SPDX-License-Identifier: MIT
 
-//! String ownership: where strings are copied and freed, spelled out as IR operations.
+//! Ownership of *managed* values — strings, arrays, and matrices: where they are copied and
+//! freed, spelled out as IR operations.
 //!
-//! A `str` owns heap storage, so every string must be freed exactly once. The model:
+//! A managed value owns heap storage, so every one must be freed exactly once. Copying a string
+//! copies its content; "copying" an array *retains* it (raises its reference count), and freeing
+//! it *releases* it — the array is copied only when a shared one is written (`array_unique`). The
+//! model:
 //!
-//! * **Owned and borrowed.** A fresh string — a literal, a conversion, a concatenation, a copy, a
-//!   call's result — is *owned*: whoever receives it must free it or hand it on. A read of a
-//!   variable is *borrowed*: the variable still owns it.
-//! * **Slots.** Every `str` variable and compiler temporary owns its value. Storing into one frees
-//!   the value it held, and storing a borrowed string copies it, so no two slots share storage.
-//!   A function frees its slots before it returns; the top level frees the globals too. A slot
-//!   never written holds the empty string, whose free is harmless.
-//! * **Consumers.** An operation that only reads its strings — a join, a comparison, a length —
-//!   takes an owned operand through an *ownership temporary* of its own, freed once the operation
-//!   has run. A string discarded unread is freed at once.
-//! * **Results.** A function's string result is moved out to the caller, a borrowed one copied
+//! * **Owned and borrowed.** A fresh value — a literal, a conversion, a concatenation, a slice, a
+//!   copy, a call's result — is *owned*: whoever receives it must free it or hand it on. A read of
+//!   a variable is *borrowed*: the variable still owns it.
+//! * **Slots.** Every managed variable and compiler temporary owns its value. Storing into one
+//!   frees the value it held, and storing a borrowed value copies it. A function frees its slots
+//!   before it returns; the top level frees the globals too. A slot never written holds the empty
+//!   string or a null array, whose free is harmless.
+//! * **Consumers.** An operation that only reads its managed operands — a join, a comparison, a
+//!   length, an element read, a slice — takes an owned operand through an *ownership temporary* of
+//!   its own, freed once the operation has run. A value discarded unread is freed at once.
+//! * **Results.** A function's managed result is moved out to the caller, a borrowed one copied
 //!   first, since the slot it was read from is freed on the way out.
 //!
-//! Ownership temporaries are what this module makes to move an owned string from where it is
-//! made to where it is used: a read of one hands the string on, and none is freed at the end.
+//! Ownership temporaries are what this module makes to move an owned value from where it is made
+//! to where it is used: a read of one hands the value on, and none is freed at the end.
 
 use super::*;
 use crate::ir::RuntimeFunction;
 
+/// Whether values of `pinp_type` own heap storage this module accounts for.
+pub(super) fn is_managed(pinp_type: PinpType) -> bool {
+    matches!(
+        pinp_type,
+        PinpType::Str | PinpType::Array(..) | PinpType::Matrix(..)
+    )
+}
+
 impl Desugarer<'_> {
-    /// Whether `node`, a string, hands over storage its receiver must free.
+    /// Whether `node`, a managed value, hands over storage its receiver must free.
     pub(super) fn is_owned(&self, node: NodeId) -> bool {
         match self.function.arena.operations[node] {
-            Operation::Constant(_) | Operation::Convert { .. } | Operation::Call { .. } => true,
+            Operation::Constant(_)
+            | Operation::Convert { .. }
+            | Operation::Call { .. }
+            | Operation::ArrayNew { .. }
+            | Operation::ArrayAllocate { .. }
+            | Operation::Slice { .. } => true,
             Operation::RuntimeCall { function, .. } => matches!(
                 function,
-                RuntimeFunction::StrConcat | RuntimeFunction::StrCopy
+                RuntimeFunction::StrConcat
+                    | RuntimeFunction::StrCopy
+                    | RuntimeFunction::ArrayRetain
             ),
             Operation::ReadLocal(local_id) => {
                 self.function.ownership_temporaries.contains(&local_id)
@@ -39,27 +58,28 @@ impl Desugarer<'_> {
         }
     }
 
-    /// `value`, owned: a borrowed string is copied.
+    /// `value`, owned: a borrowed string is copied, a borrowed array retained.
     pub(super) fn owned(&mut self, value: NodeId) -> NodeId {
         if self.is_owned(value) {
             return value;
         }
-        let span = self.function.arena.spans[value];
+        let (span, value_type) = (self.function.arena.spans[value], self.node_type(value));
         let args = self.function.arena.list(&[value]);
-        let operation = Operation::RuntimeCall {
-            function: RuntimeFunction::StrCopy,
-            args,
+        let function = match value_type {
+            PinpType::Str => RuntimeFunction::StrCopy,
+            _ => RuntimeFunction::ArrayRetain,
         };
-        self.push(operation, PinpType::Str, span)
+        self.push(Operation::RuntimeCall { function, args }, value_type, span)
     }
 
-    /// The statement freeing `value`.
+    /// The statement freeing `value`: a string freed, an array released.
     fn free(&mut self, value: NodeId, span: Span) -> NodeId {
-        let args = self.function.arena.list(&[value]);
-        let operation = Operation::RuntimeCall {
-            function: RuntimeFunction::StrFree,
-            args,
+        let function = match self.node_type(value) {
+            PinpType::Str => RuntimeFunction::StrFree,
+            _ => RuntimeFunction::ArrayRelease,
         };
+        let args = self.function.arena.list(&[value]);
+        let operation = Operation::RuntimeCall { function, args };
         let call = self.push(operation, PinpType::Void, span);
         self.statement_node(Operation::Evaluate(call), span)
     }
@@ -67,16 +87,16 @@ impl Desugarer<'_> {
     /// Saves the owned `value` in a new ownership temporary, written in `out`; returns a read of
     /// it.
     fn save_owned(&mut self, value: NodeId, span: Span, out: &mut Vec<NodeId>) -> NodeId {
-        let temporary = self.temporary(PinpType::Str);
+        let temporary = self.temporary(self.node_type(value));
         self.function.ownership_temporaries.insert(temporary);
         out.push(self.write_local(temporary, value, span));
         self.read_local(temporary, span)
     }
 
-    /// Stores the string `value` in `binding`: the old value freed, a borrowed one copied. The new
-    /// value is computed first when it reads the binding or calls a function, which might free or
-    /// replace what the binding holds.
-    pub(super) fn store_string(
+    /// Stores the managed `value` in `binding`: the old value freed, a borrowed one copied. The
+    /// new value is computed first when it reads the binding or calls a function, which might free
+    /// or replace what the binding holds.
+    pub(super) fn store_managed(
         &mut self,
         binding: Binding,
         value: NodeId,
@@ -96,19 +116,19 @@ impl Desugarer<'_> {
         out.push(self.statement_node(operation, span));
     }
 
-    /// Discards `value`: an owned string is freed, anything else evaluated for its effect.
+    /// Discards `value`: an owned managed value is freed, anything else evaluated for its effect.
     pub(super) fn discard(&mut self, value: NodeId, span: Span, out: &mut Vec<NodeId>) {
-        let statement = match self.node_type(value) == PinpType::Str && self.is_owned(value) {
+        let statement = match is_managed(self.node_type(value)) && self.is_owned(value) {
             true => self.free(value, span),
             false => self.statement_node(Operation::Evaluate(value), span),
         };
         out.push(statement);
     }
 
-    /// Builds `make(operands)` for an operation that only reads its string operands. Owned ones
-    /// are saved in ownership temporaries first and freed once it has run — and so is every borrowed one
-    /// before an operand that calls a function, which could otherwise free it first. The result
-    /// is then computed ahead of the statement too, into a temporary of its own.
+    /// Builds `make(operands)` for an operation that only reads its managed operands. Owned ones
+    /// are saved in ownership temporaries first and freed once it has run — and so is every
+    /// borrowed one before an operand that calls a function, which could otherwise free it first.
+    /// The result is then computed ahead of the statement too, into a temporary of its own.
     pub(super) fn consume(
         &mut self,
         mut operands: Vec<NodeId>,
@@ -119,19 +139,23 @@ impl Desugarer<'_> {
     ) -> NodeId {
         let owned: Vec<bool> = operands
             .iter()
-            .map(|&operand| self.node_type(operand) == PinpType::Str && self.is_owned(operand))
+            .map(|&operand| is_managed(self.node_type(operand)) && self.is_owned(operand))
             .collect();
-        let Some(last_owned) = owned.iter().rposition(|&owned| owned) else {
+        // An index that calls a function counts too: the call may free a borrowed array before it.
+        let last = (0..operands.len())
+            .rev()
+            .find(|&index| owned[index] || self.calls_a_function(operands[index]));
+        let Some(last) = last else {
             let operation = make(self, &operands);
             return self.push(operation, result_type, span);
         };
         let mut to_free = Vec::new();
-        for index in 0..=last_owned {
+        for index in 0..=last {
             let operand = operands[index];
-            if self.node_type(operand) != PinpType::Str {
+            if !is_managed(self.node_type(operand)) {
                 continue;
             }
-            let call_follows = operands[index + 1..=last_owned]
+            let call_follows = operands[index + 1..=last]
                 .iter()
                 .any(|&later| self.calls_a_function(later));
             if owned[index] || call_follows {
@@ -145,9 +169,9 @@ impl Desugarer<'_> {
         }
         let operation = make(self, &operands);
         let consumed = self.push(operation, result_type, span);
-        let result = match result_type {
-            PinpType::Str => self.save_owned(consumed, span, out),
-            _ => {
+        let result = match is_managed(result_type) {
+            true => self.save_owned(consumed, span, out),
+            false => {
                 let temporary = self.temporary(result_type);
                 out.push(self.write_local(temporary, consumed, span));
                 self.read_local(temporary, span)
@@ -160,9 +184,9 @@ impl Desugarer<'_> {
         result
     }
 
-    /// Frees every string the function owns — its slots, and at the top level its globals —
-    /// after computing `result`, which the frees must not reach. Returns the result to return:
-    /// a string moved out, borrowed ones copied first.
+    /// Frees every managed value the function owns — its slots, and at the top level its globals
+    /// — after computing `result`, which the frees must not reach. Returns the result to return:
+    /// a managed value moved out, borrowed ones copied first.
     pub(super) fn free_on_exit(
         &mut self,
         result: Option<NodeId>,
@@ -171,14 +195,14 @@ impl Desugarer<'_> {
     ) -> Option<NodeId> {
         let mut slots: Vec<Binding> = Vec::new();
         for (local_id, local) in self.function.arena.locals.iter() {
-            let is_string = self.tables.types.get(local.type_id) == PinpType::Str;
-            if is_string && !self.function.ownership_temporaries.contains(&local_id) {
+            let managed = is_managed(self.tables.types.get(local.type_id));
+            if managed && !self.function.ownership_temporaries.contains(&local_id) {
                 slots.push(Binding::Local(local_id));
             }
         }
         if self.function.is_entry {
             for (global_id, global) in self.tables.globals.iter() {
-                if self.tables.types.get(global.type_id) == PinpType::Str {
+                if is_managed(self.tables.types.get(global.type_id)) {
                     slots.push(Binding::Global(global_id));
                 }
             }
@@ -186,7 +210,7 @@ impl Desugarer<'_> {
         let result = result.map(|result| {
             let span = self.function.arena.spans[result];
             match self.node_type(result) {
-                PinpType::Str => {
+                result_type if is_managed(result_type) => {
                     let value = self.owned(result);
                     match slots.is_empty() || self.is_ownership_temporary_read(value) {
                         true => value,
@@ -244,7 +268,7 @@ impl Desugarer<'_> {
         found
     }
 
-    fn calls_a_function(&self, root: NodeId) -> bool {
+    pub(super) fn calls_a_function(&self, root: NodeId) -> bool {
         let arena = &self.function.arena;
         let mut found = false;
         arena.for_each_in_tree(root, |node| {

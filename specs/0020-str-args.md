@@ -67,7 +67,7 @@ Lift sema's "String parameters are not yet supported." and give `str` arguments 
 
 As designed: sema's rejection removed, and `call` passes each `str` argument through `owned`.
 Test corrections: the two recursion tests were dropped — a function cannot call itself yet
-("Call to undefined function"), so recursion arrives with its own iteration; two desugar tests
+("Call to undefined function"), so recursion arrives with its own iteration, 0022; two desugar tests
 compared indented IR fragments with `contains` and now pin the whole function.
 
 **Status:** 1,461 tests pass; clippy and rustfmt clean.

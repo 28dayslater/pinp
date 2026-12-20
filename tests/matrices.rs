@@ -678,3 +678,83 @@ fn an_underscore_value_binder_visits_every_cell() {
         6
     );
 }
+
+// -----------------------------------------------------------------------------------------
+// Value semantics: copies are independent (0021)
+// -----------------------------------------------------------------------------------------
+
+#[test]
+fn writing_a_matrix_copy_leaves_the_original_unchanged() {
+    let (rows, cols, elements) = eval_matrix(indoc! {"
+        m = [1, 2; 3, 4]
+        n = m
+        n[0, 0] = 9
+        n[1, 1] += 10
+        m
+    "});
+    assert_eq!((rows, cols), (2, 2));
+    assert_eq!(
+        elements,
+        [1, 2, 3, 4].map(PinpValue::Int).to_vec(),
+        "the copy's writes do not reach the original"
+    );
+}
+
+#[test]
+fn a_matrix_copy_keeps_its_own_writes() {
+    assert_eq!(
+        eval_int(indoc! {"
+            m = [1, 2; 3, 4]
+            n = m
+            m[0, 1] = 20
+            n[1, 0] = 30
+            m[0, 1] * 1000 + n[0, 1] * 100 + m[1, 0] * 10 + n[1, 0] - 30
+        "}),
+        20 * 1000 + 2 * 100 + 3 * 10
+    );
+}
+
+#[test]
+fn an_identity_copy_written_leaves_the_original_identity() {
+    assert_eq!(
+        eval_float(indoc! {"
+            i = identity(3, float)
+            j = i
+            j[0, 0] = 5.0
+            i[0, 0] + j[0, 0]
+        "}),
+        6.0
+    );
+}
+
+#[test]
+fn modifying_a_matrix_inside_a_for_over_it_does_not_compile() {
+    let error = common::eval_result(indoc! {"
+        m = [1, 2; 3, 4]
+        for r, c, v in m
+            m[1, 1] = 100
+        m[0, 0]
+    "})
+    .expect_err("the write should be rejected");
+    assert!(
+        error.contains("Cannot modify `m` while a loop iterates over it."),
+        "{error}"
+    );
+}
+
+#[test]
+fn a_for_over_a_matrix_finishes_its_walk_when_a_called_function_writes_it() {
+    assert_eq!(
+        eval_int(indoc! {"
+            m = [1, 2; 3, 4]
+            poke(): void is
+                ::m[1, 1] = 100
+            total = 0
+            for r, c, v in m
+                poke()
+                total += v
+            total * 1000 + m[1, 1]
+        "}),
+        10 * 1000 + 100
+    );
+}

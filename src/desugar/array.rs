@@ -50,7 +50,7 @@ impl Desugarer<'_> {
     ) -> NodeId {
         let span = self.ast.span_of(expr_id);
         let array_type = self.ast.type_of(expr_id);
-        let array = self.temporary(array_type);
+        let array = self.fresh_array_temporary(array_type);
         let allocate = self.push(Operation::ArrayAllocate { zeroed: false }, array_type, span);
         out.push(self.write_local(array, allocate, span));
         let position = self.temporary(PinpType::Int);
@@ -108,7 +108,7 @@ impl Desugarer<'_> {
     pub(super) fn identity(&mut self, expr_id: ExprId, out: &mut Vec<NodeId>) -> NodeId {
         let span = self.ast.span_of(expr_id);
         let matrix_type = self.ast.type_of(expr_id);
-        let matrix = self.temporary(matrix_type);
+        let matrix = self.fresh_array_temporary(matrix_type);
         let allocate = self.push(Operation::ArrayAllocate { zeroed: true }, matrix_type, span);
         out.push(self.write_local(matrix, allocate, span));
         let index = self.temporary(PinpType::Int);
@@ -163,19 +163,20 @@ impl Desugarer<'_> {
             };
             nodes.push(node);
         }
-        let list = self.function.arena.list(&nodes[1..]);
-        let operation = match slicing {
-            true => Operation::Slice {
-                source: nodes[0],
-                selectors: list,
-            },
-            false => Operation::ElementGet {
-                array: nodes[0],
-                indices: list,
-                checked,
-            },
-        };
-        self.push(operation, result_type, span)
+        self.consume(nodes, result_type, span, out, |desugarer, nodes| {
+            let list = desugarer.function.arena.list(&nodes[1..]);
+            match slicing {
+                true => Operation::Slice {
+                    source: nodes[0],
+                    selectors: list,
+                },
+                false => Operation::ElementGet {
+                    array: nodes[0],
+                    indices: list,
+                    checked,
+                },
+            }
+        })
     }
 
     /// The 0-based index for `index_expr` into a dimension of `length`, evaluated after `earlier`,
@@ -215,9 +216,13 @@ impl Desugarer<'_> {
             Operation::ReadLocal(_) | Operation::ReadGlobal(_) => index,
             _ => {
                 let first_hoisted = out.len();
+                let calls = self.calls_a_function(index);
                 let temporary = self.temporary(PinpType::Int);
                 out.push(self.write_local(temporary, index, span));
-                self.save_earlier(earlier, first_hoisted, out);
+                // Writing the index can change what an earlier operand reads only through a call.
+                if calls {
+                    self.save_earlier(earlier, first_hoisted, out);
+                }
                 self.read_local(temporary, span)
             }
         };
@@ -292,7 +297,8 @@ impl Desugarer<'_> {
     }
 
     /// `array[i] = value`, `matrix[r, c] = value`, their compound forms (`op=`), or
-    /// `array[start..stop] = value`.
+    /// `array[start..stop] = value`. The indices and the value are computed first; then the array
+    /// is made unique and written through its variable.
     pub(super) fn element_assignment(
         &mut self,
         target: Place,
@@ -308,16 +314,15 @@ impl Desugarer<'_> {
         };
         let array_type = self.binding_type(binding);
         let element_type = element_type(array_type);
-        let array = self.read(binding, target_span);
         if let [range] = index_exprs
             && matches!(self.ast.node(*range), Node::Range { .. })
         {
-            self.slice_fill(array, *range, value, target_span, out);
+            self.slice_fill(binding, *range, value, target_span, out);
             return;
         }
         let dimensions = dimensions(array_type);
         let Some(op) = compound_op else {
-            let mut nodes = vec![array];
+            let mut nodes = Vec::new();
             let mut checked = false;
             for (&index_expr, &dimension) in index_exprs.iter().zip(&dimensions) {
                 let (index, index_checked) =
@@ -326,15 +331,16 @@ impl Desugarer<'_> {
                 nodes.push(index);
             }
             let value = self.operand(value, &mut nodes, out);
-            let value = self.convert(value, element_type);
-            let store = self.element_set(nodes[0], &nodes[1..], value, checked, target_span);
+            nodes.push(self.convert(value, element_type));
+            self.settle_calls(&mut nodes, out);
+            self.make_unique(binding, target_span, out);
+            let array = self.read(binding, target_span);
+            let (value, indices) = nodes.split_last().expect("a value");
+            let store = self.element_set(array, indices, *value, checked, target_span);
             out.push(store);
             return;
         };
-        // The array and indices are evaluated once; the get checks the indices, the set reuses
-        // them.
-        let saved_array = self.temporary(array_type);
-        out.push(self.write_local(saved_array, array, target_span));
+        // The indices are evaluated once; the get checks them, the set reuses them.
         let mut saved_indices = Vec::with_capacity(index_exprs.len());
         let mut checked = false;
         for (&index_expr, &dimension) in index_exprs.iter().zip(&dimensions) {
@@ -345,7 +351,7 @@ impl Desugarer<'_> {
             out.push(self.write_local(saved_index, index, index_span));
             saved_indices.push((saved_index, index_span));
         }
-        let array_node = self.read_local(saved_array, target_span);
+        let array_node = self.read(binding, target_span);
         let indices = self.read_all(&saved_indices);
         let indices = self.function.arena.list(&indices);
         let get = Operation::ElementGet {
@@ -357,10 +363,48 @@ impl Desugarer<'_> {
         let right = self.operand(value, &mut earlier, out);
         let result_type = arithmetic_type(op, element_type, self.node_type(right));
         let combined = self.combine(op, earlier[0], right, result_type, target_span);
-        let combined = self.convert(combined, element_type);
-        let array_node = self.read_local(saved_array, target_span);
+        let mut combined = [self.convert(combined, element_type)];
+        self.settle_calls(&mut combined, out);
+        self.make_unique(binding, target_span, out);
+        let array_node = self.read(binding, target_span);
         let indices = self.read_all(&saved_indices);
-        out.push(self.element_set(array_node, &indices, combined, false, target_span));
+        out.push(self.element_set(array_node, &indices, combined[0], false, target_span));
+    }
+
+    /// Saves every unsettled node of `nodes` in a temporary, in order, when any calls a function:
+    /// left inside an element write, a call would run after the array is made unique, and might
+    /// free it.
+    fn settle_calls(&mut self, nodes: &mut [NodeId], out: &mut Vec<NodeId>) {
+        if nodes.iter().any(|&node| self.calls_a_function(node)) {
+            let first_hoisted = out.len();
+            self.save_earlier(nodes, first_hoisted, out);
+        }
+    }
+
+    /// `binding = array_unique(binding)`, written directly: `array_unique` settles the old
+    /// reference itself.
+    fn make_unique(&mut self, binding: Binding, span: Span, out: &mut Vec<NodeId>) {
+        let array_type = self.binding_type(binding);
+        let array = self.read(binding, span);
+        let args = self.function.arena.list(&[array]);
+        let operation = Operation::RuntimeCall {
+            function: RuntimeFunction::ArrayUnique,
+            args,
+        };
+        let value = self.push(operation, array_type, span);
+        let write = match binding {
+            Binding::Local(local_id) => Operation::WriteLocal { local_id, value },
+            Binding::Global(global_id) => Operation::WriteGlobal { global_id, value },
+        };
+        out.push(self.statement_node(write, span));
+    }
+
+    /// A temporary for an array a construct allocates and fills itself: an ownership temporary,
+    /// so a read of it hands the array on.
+    fn fresh_array_temporary(&mut self, array_type: PinpType) -> LocalId {
+        let temporary = self.temporary(array_type);
+        self.function.ownership_temporaries.insert(temporary);
+        temporary
     }
 
     fn read_all(&mut self, locals: &[(LocalId, Span)]) -> Vec<NodeId> {
@@ -374,27 +418,33 @@ impl Desugarer<'_> {
     /// the slice, whose bounds sema has checked.
     fn slice_fill(
         &mut self,
-        array: NodeId,
+        binding: Binding,
         range: ExprId,
         value: ExprId,
         span: Span,
         out: &mut Vec<NodeId>,
     ) {
-        let element_type = element_type(self.node_type(array));
-        let mut earlier = vec![array];
+        let element_type = element_type(self.binding_type(binding));
         let value_span = self.ast.span_of(value);
-        let value = self.operand(value, &mut earlier, out);
+        let value = self.expr(value, out);
         let value = self.convert(value, element_type);
         let saved_value = self.temporary(element_type);
         out.push(self.write_local(saved_value, value, value_span));
         let range_span = self.ast.span_of(range);
-        let range = self.expr(range, out);
+        let mut range = [self.expr(range, out)];
+        self.settle_calls(&mut range, out);
+        self.make_unique(binding, span, out);
         let index = self.temporary(PinpType::Int);
         let index_node = self.read_local(index, range_span);
         let value_node = self.read_local(saved_value, value_span);
-        let store = self.element_set(earlier[0], &[index_node], value_node, false, span);
+        let array = self.read(binding, span);
+        let store = self.element_set(array, &[index_node], value_node, false, span);
         let body = self.function.arena.list(&[store]);
-        let operation = Operation::CountedLoop { index, range, body };
+        let operation = Operation::CountedLoop {
+            index,
+            range: range[0],
+            body,
+        };
         out.push(self.statement_node(operation, range_span));
     }
 
@@ -415,7 +465,7 @@ impl Desugarer<'_> {
         let dimensions = dimensions(array_type);
         let source_node = self.expr(source, out);
         let array = self.temporary(array_type);
-        out.push(self.write_local(array, source_node, span));
+        self.write(Binding::Local(array), source_node, span, out);
         let named = binders.len() > dimensions.len();
         let indices: Vec<LocalId> = (0..dimensions.len())
             .map(|position| match named {

@@ -187,24 +187,41 @@ mod tests {
     use super::*;
     use crate::desugar::desugar;
     use crate::flatten::flatten_program;
+    use crate::lexer::LineIndex;
     use crate::parser::parse;
     use crate::sema::analyze;
     use indoc::indoc;
 
-    /// The text of each diagnostic in every function of `src`, in source order.
-    fn diagnostics(src: &str) -> Vec<String> {
+    /// Runs the reachability check on every function of `src` and returns each report as
+    /// (line, flagged source text), in source order. Fails the test if a report is anything other
+    /// than the unreachable-code rule with its message.
+    fn lines_and_texts_flagged_unreachable(src: &str) -> Vec<(u32, String)> {
         let mut ast = parse(src).unwrap();
         analyze(&mut ast).unwrap();
         let program = flatten_program(desugar(&ast));
-        let mut found: Vec<Diagnostic> = program
+        let mut reports: Vec<Diagnostic> = program
             .functions
             .iter()
             .flat_map(|(_, function)| check_reachability(function, &program.tables))
             .collect();
-        found.sort_by_key(|diagnostic| diagnostic.span.start);
-        found
+        reports.sort_by_key(|diagnostic| diagnostic.span.start);
+        let line_index = LineIndex::new(src);
+        reports
             .into_iter()
-            .map(|diagnostic| diagnostic.span.text(src).to_string())
+            .map(|diagnostic| {
+                assert_eq!(diagnostic.code, Some(DiagnosticCode::UnreachableCode));
+                assert_eq!(diagnostic.message, "This code can never run.");
+                let (line, _) = line_index.locate(diagnostic.span.start);
+                (line, diagnostic.span.text(src).to_string())
+            })
+            .collect()
+    }
+
+    /// The expected reports, as owned strings for comparing with the helper's result.
+    fn expected_reports(reports: &[(u32, &str)]) -> Vec<(u32, String)> {
+        reports
+            .iter()
+            .map(|&(line, text)| (line, text.to_string()))
             .collect()
     }
 
@@ -220,7 +237,11 @@ mod tests {
                 n = 2
             n
         "};
-        assert_eq!(diagnostics(src), vec!["n"], "the body's assignment to `n`");
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(3, "n")]),
+            "the body's assignment to `n`"
+        );
     }
 
     #[test]
@@ -232,7 +253,7 @@ mod tests {
                 n = 2
             n
         "};
-        assert!(diagnostics(src).is_empty());
+        assert!(lines_and_texts_flagged_unreachable(src).is_empty());
     }
 
     #[test]
@@ -243,7 +264,10 @@ mod tests {
                 n = 2
             n
         "};
-        assert!(diagnostics(src).is_empty(), "deliberately not folded");
+        assert!(
+            lines_and_texts_flagged_unreachable(src).is_empty(),
+            "deliberately not folded"
+        );
     }
 
     #[test]
@@ -254,7 +278,10 @@ mod tests {
                 n = 2
             n
         "};
-        assert_eq!(diagnostics(src), vec!["n"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(3, "n")])
+        );
     }
 
     #[test]
@@ -267,7 +294,11 @@ mod tests {
                 n = 3
             n
         "};
-        assert_eq!(diagnostics(src), vec!["n"], "only the else arm");
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(5, "n")]),
+            "only the else arm"
+        );
     }
 
     #[test]
@@ -280,21 +311,27 @@ mod tests {
                 n = 3
             n
         "};
-        assert_eq!(diagnostics(src), vec!["n"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(5, "n")])
+        );
     }
 
     #[test]
     fn an_if_expression_with_a_constant_condition_has_a_dead_arm() {
         // Newly reported: the AST-borrowing graph treated an if-expression as atomic.
         let src = "n = 1\nx = 10 if false else 20\nn + x";
-        assert_eq!(diagnostics(src), vec!["10"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(2, "10")])
+        );
     }
 
     #[test]
     fn a_constant_false_left_operand_is_not_followed_through_and() {
         // `and` becomes a branch on a temporary holding the left operand; reachability folds
         // constant conditions only, not values carried through variables.
-        assert!(diagnostics("n = 1\nb = false and n > 0\nb").is_empty());
+        assert!(lines_and_texts_flagged_unreachable("n = 1\nb = false and n > 0\nb").is_empty());
     }
 
     #[test]
@@ -303,8 +340,8 @@ mod tests {
         // empty ones are equal bounds with an exclusive stop — or a written step leading away.
         for range in ["1..<1", "3..>3", "5..>1:2", "1..<5:-2"] {
             assert_eq!(
-                diagnostics(&loop_over(range)).len(),
-                1,
+                lines_and_texts_flagged_unreachable(&loop_over(range)),
+                expected_reports(&[(3, "total")]),
                 "`{range}` is empty"
             );
         }
@@ -316,7 +353,7 @@ mod tests {
             "1..3", "1..<2", "5..>1", "1..1", "1..5:2", "1..1:7", "5..1:-2",
         ] {
             assert!(
-                diagnostics(&loop_over(range)).is_empty(),
+                lines_and_texts_flagged_unreachable(&loop_over(range)).is_empty(),
                 "`{range}` runs at least once"
             );
         }
@@ -325,7 +362,7 @@ mod tests {
     #[test]
     fn an_inclusive_range_without_a_step_counts_toward_its_stop() {
         // `5..1` runs 5, 4, 3, 2, 1 — today's checker took it for empty.
-        assert!(diagnostics(&loop_over("5..1")).is_empty());
+        assert!(lines_and_texts_flagged_unreachable(&loop_over("5..1")).is_empty());
     }
 
     #[test]
@@ -337,13 +374,19 @@ mod tests {
                 total += idx
             total
         "};
-        assert!(diagnostics(src).is_empty());
-        assert!(diagnostics("r = 1..<1\nt = 0\nfor i in r\n    t += i\nt").is_empty());
+        assert!(lines_and_texts_flagged_unreachable(src).is_empty());
+        assert!(
+            lines_and_texts_flagged_unreachable("r = 1..<1\nt = 0\nfor i in r\n    t += i\nt")
+                .is_empty()
+        );
     }
 
     #[test]
     fn a_loop_over_an_array_always_enters_its_body() {
-        assert!(diagnostics("a = [1, 2]\nt = 0\nfor v in a\n    t += v\nt").is_empty());
+        assert!(
+            lines_and_texts_flagged_unreachable("a = [1, 2]\nt = 0\nfor v in a\n    t += v\nt")
+                .is_empty()
+        );
     }
 
     #[test]
@@ -355,7 +398,11 @@ mod tests {
                 n = 2
             n
         "};
-        assert_eq!(diagnostics(src), vec!["n"], "the trailing `n`");
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(4, "n")]),
+            "the trailing `n`"
+        );
     }
 
     #[test]
@@ -370,7 +417,10 @@ mod tests {
                 n = 4
             n
         "};
-        assert_eq!(diagnostics(src), vec!["n", "n", "n"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(3, "n"), (5, "n"), (6, "n")])
+        );
     }
 
     #[test]
@@ -384,7 +434,7 @@ mod tests {
                     total += 1
             total
         "};
-        assert!(diagnostics(src).is_empty());
+        assert!(lines_and_texts_flagged_unreachable(src).is_empty());
     }
 
     #[test]
@@ -397,13 +447,50 @@ mod tests {
                 m
             f(1)
         "};
-        assert_eq!(diagnostics(src), vec!["m"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(4, "m")])
+        );
     }
 
     #[test]
     fn a_dead_string_assignment_is_reported_at_its_target() {
         // The free of the old value comes first in the block, and carries the target's position.
-        assert_eq!(diagnostics("s = 'a'\nif false\n    s = 'b'\ns"), vec!["s"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(indoc! {"
+                s = 'a'
+                if false
+                    s = 'b'
+                s
+            "}),
+            expected_reports(&[(3, "s")])
+        );
+    }
+
+    #[test]
+    fn a_dead_array_assignment_is_reported_at_its_target() {
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(indoc! {"
+                a = [1]
+                if false
+                    a = [2]
+                a
+            "}),
+            expected_reports(&[(3, "a")])
+        );
+    }
+
+    #[test]
+    fn a_dead_element_write_is_reported_at_its_target() {
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(indoc! {"
+                a = [1]
+                if false
+                    a[0] = 2
+                a
+            "}),
+            expected_reports(&[(3, "a")])
+        );
     }
 
     // --- return (0018) ---------------------------------------------------------------------
@@ -418,19 +505,22 @@ mod tests {
                 m
             f(1)
         "};
-        assert_eq!(diagnostics(src), vec!["m"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(3, "m")])
+        );
     }
 
     #[test]
     fn a_trailing_expression_after_a_return_is_reported() {
         assert_eq!(
-            diagnostics(indoc! {"
+            lines_and_texts_flagged_unreachable(indoc! {"
                 f(n: int): int is
                     return n
                     n + 1
                 f(1)
             "}),
-            vec!["n + 1"]
+            expected_reports(&[(3, "n + 1")])
         );
     }
 
@@ -445,7 +535,10 @@ mod tests {
                 n * 2
             f(1)
         "};
-        assert_eq!(diagnostics(src), vec!["n * 2"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(6, "n * 2")])
+        );
     }
 
     #[test]
@@ -459,7 +552,7 @@ mod tests {
                 1
             sign(1)
         "};
-        assert!(diagnostics(src).is_empty());
+        assert!(lines_and_texts_flagged_unreachable(src).is_empty());
     }
 
     #[test]
@@ -498,7 +591,10 @@ mod tests {
                 f(1)
             "},
         ] {
-            assert!(diagnostics(src).is_empty(), "in:\n{src}");
+            assert!(
+                lines_and_texts_flagged_unreachable(src).is_empty(),
+                "in:\n{src}"
+            );
         }
     }
 
@@ -531,7 +627,10 @@ mod tests {
                 f(1)
             "},
         ] {
-            assert!(diagnostics(src).is_empty(), "in:\n{src}");
+            assert!(
+                lines_and_texts_flagged_unreachable(src).is_empty(),
+                "in:\n{src}"
+            );
         }
     }
 
@@ -546,7 +645,10 @@ mod tests {
                 0
             f(1)
         "};
-        assert_eq!(diagnostics(src)[0], "n > 0");
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src)[0],
+            (4, "n > 0".to_string())
+        );
     }
 
     // --- break and continue (0019) ---------------------------------------------------------
@@ -565,7 +667,11 @@ mod tests {
                 f(1)
             "}
             .replace("KEYWORD", keyword);
-            assert_eq!(diagnostics(&src), vec!["t"], "in:\n{src}");
+            assert_eq!(
+                lines_and_texts_flagged_unreachable(&src),
+                expected_reports(&[(5, "t")]),
+                "in:\n{src}"
+            );
         }
     }
 
@@ -579,7 +685,10 @@ mod tests {
                     continue
                 i * 2
         "};
-        assert_eq!(diagnostics(src), vec!["i * 2"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(6, "i * 2")])
+        );
     }
 
     #[test]
@@ -607,7 +716,11 @@ mod tests {
                 f()
             "},
         ] {
-            assert_eq!(diagnostics(src), vec!["true"], "in:\n{src}");
+            assert_eq!(
+                lines_and_texts_flagged_unreachable(src),
+                expected_reports(&[(6, "true")]),
+                "in:\n{src}"
+            );
         }
     }
 
@@ -622,7 +735,10 @@ mod tests {
                 until ::g > 3
             f()
         "};
-        assert_eq!(diagnostics(src), vec!["::g > 3"]);
+        assert_eq!(
+            lines_and_texts_flagged_unreachable(src),
+            expected_reports(&[(6, "::g > 3")])
+        );
     }
 
     #[test]
@@ -636,7 +752,7 @@ mod tests {
                 until ::g > 3
             f()
         "};
-        assert!(diagnostics(src).is_empty());
+        assert!(lines_and_texts_flagged_unreachable(src).is_empty());
     }
 
     #[test]
@@ -671,7 +787,10 @@ mod tests {
                         continue @outer
             "},
         ] {
-            assert!(diagnostics(src).is_empty(), "in:\n{src}");
+            assert!(
+                lines_and_texts_flagged_unreachable(src).is_empty(),
+                "in:\n{src}"
+            );
         }
     }
 }

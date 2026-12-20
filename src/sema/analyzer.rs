@@ -216,10 +216,15 @@ impl Analyzer<'_, '_> {
                 };
                 // Seed a body frame with the loop variable (read-only) before analysing the body;
                 // the inner block scope nests within it, so reads resolve outward to `var`.
+                let walked = self.walked_binding(*source, source_type);
                 self.scopes.push(FxHashMap::default());
                 self.scopes.last_mut().unwrap().insert(*var, var_type);
                 self.loop_vars.push(*var);
+                self.iterated.extend(walked);
                 self.analyze_loop_body(*label, body)?;
+                if walked.is_some() {
+                    self.iterated.pop();
+                }
                 self.loop_vars.pop();
                 self.scopes.pop();
                 Ok(false)
@@ -260,11 +265,16 @@ impl Analyzer<'_, '_> {
                         return Err(self.error_at_expr(*source, kind));
                     }
                 }
+                let walked = self.walked_binding(*source, source_type);
                 self.scopes.push(frame);
                 for binder in binders.iter() {
                     self.loop_vars.push(*binder);
                 }
+                self.iterated.extend(walked);
                 self.analyze_loop_body(*label, body)?;
+                if walked.is_some() {
+                    self.iterated.pop();
+                }
                 for _ in binders.iter() {
                     self.loop_vars.pop();
                 }
@@ -356,6 +366,49 @@ impl Analyzer<'_, '_> {
         self.loops.contains(&Some(name))
     }
 
+    /// The binding a `for` walks, when its source is an array or matrix variable. A fresh array (a
+    /// literal, a slice, a call) has no name a write could go through.
+    fn walked_binding(&self, source: ExprId, source_type: PinpType) -> Option<(SymId, usize)> {
+        if !matches!(source_type, PinpType::Array(..) | PinpType::Matrix(..)) {
+            return None;
+        }
+        let place = match self.nodes[source.value()] {
+            Node::Var(sym_id) => Place::Local(sym_id),
+            Node::Global(sym_id) => Place::Global(sym_id),
+            _ => return None,
+        };
+        self.binding(place)
+    }
+
+    /// The binding `place` resolves to: its name and the index of the scope frame holding it.
+    fn binding(&self, place: Place) -> Option<(SymId, usize)> {
+        match place {
+            Place::Global(sym_id) => self.scopes[0].contains_key(&sym_id).then_some((sym_id, 0)),
+            Place::Local(sym_id) => self.scopes[self.fn_base..]
+                .iter()
+                .rposition(|frame| frame.contains_key(&sym_id))
+                .map(|position| (sym_id, self.fn_base + position)),
+        }
+    }
+
+    /// Rejects a write to an array a `for` around it walks.
+    // TODO(KI-0009): a function called from the body can still write a walked global.
+    fn check_not_iterated(&mut self, place: Place, target_span: Span) -> Result<(), SemaErrorKind> {
+        match self.binding(place) {
+            Some(binding) if self.iterated.contains(&binding) => {
+                let kind = SemaErrorKind::Coded(
+                    DiagnosticCode::ModifiedWhileIterating,
+                    format!(
+                        "Cannot modify `{}` while a loop iterates over it.",
+                        self.name(binding.0)
+                    ),
+                );
+                Err(self.error_at(target_span, kind))
+            }
+            _ => Ok(()),
+        }
+    }
+
     /// Checks a `return` against the enclosing function: it must be in one, and carry a value
     /// exactly when the function has a return type, of a type assignable to it.
     fn analyze_return(&mut self, value: Option<ExprId>, span: Span) -> Result<(), SemaErrorKind> {
@@ -417,6 +470,7 @@ impl Analyzer<'_, '_> {
         value: ExprId,
         value_type: PinpType,
     ) -> Result<(), SemaErrorKind> {
+        self.check_not_iterated(place, target_span)?;
         match place {
             Place::Global(sym_id) => match self.scopes[0].get(&sym_id).copied() {
                 None => {
@@ -1135,6 +1189,7 @@ impl Analyzer<'_, '_> {
         value: ExprId,
         compound_op: Option<BinOp>,
     ) -> Result<(), SemaErrorKind> {
+        self.check_not_iterated(target, target_span)?;
         let target_type = match target {
             Place::Local(sym_id) => match self.lookup_assign_target(sym_id) {
                 Some(target_type) => target_type,
@@ -1204,6 +1259,7 @@ impl Analyzer<'_, '_> {
         value: ExprId,
         compound_op: Option<BinOp>,
     ) -> Result<(), SemaErrorKind> {
+        self.check_not_iterated(target, target_span)?;
         let target_type = match target {
             Place::Local(sym_id) => match self.lookup_assign_target(sym_id) {
                 Some(target_type) => target_type,

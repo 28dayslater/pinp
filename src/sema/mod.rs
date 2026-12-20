@@ -163,6 +163,7 @@ pub fn analyze(ast: &mut ProgramAst) -> Result<(), SemaError> {
         loop_vars: Vec::new(),
         current_function: None,
         loops: Vec::new(),
+        iterated: Vec::new(),
     };
     for item in top_level.iter() {
         let result = match item {
@@ -208,4 +209,7 @@ struct Analyzer<'ast, 'src> {
     /// defined only at the top level, so a function's body starts with this empty: `break` never
     /// reaches a caller's loop.
     loops: Vec<Option<SymId>>,
+    /// The arrays the enclosing `for`s walk, by name and the index of the scope frame holding
+    /// them; a write to one is rejected (0021).
+    iterated: Vec<(SymId, usize)>,
 }

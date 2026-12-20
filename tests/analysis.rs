@@ -157,6 +157,27 @@ fn a_checker_diagnostic_renders_like_any_other() {
 }
 
 #[test]
+fn unreachable_code_renders_with_its_location_and_message() {
+    let src = indoc! {"
+        n = 1
+        while false
+            n = 2
+        n
+    "};
+    let mut ast = parse(src).unwrap();
+    analyze(&mut ast).unwrap();
+    let line_index = LineIndex::new(src);
+    let rendered: Vec<String> = check(&ast)
+        .iter()
+        .map(|diagnostic| diagnostic.render(&line_index))
+        .collect();
+    assert_eq!(
+        rendered,
+        vec!["3:5: warning[PINP1001]: This code can never run.".to_string()]
+    );
+}
+
+#[test]
 fn analysis_never_reports_on_the_language_test_programs() {
     // A spot-check against false positives on ordinary code: a handful of programs drawn from the
     // shapes the rest of the suite exercises should all come back clean.

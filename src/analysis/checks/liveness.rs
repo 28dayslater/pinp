@@ -191,16 +191,16 @@ impl LiveVariables<'_> {
         }
     }
 
-    /// Adds every variable read in the tree under `root`. Freeing a string is not reading it: the
-    /// frees ownership places before every string store and at the end would otherwise make every
-    /// string look used.
+    /// Adds every variable read in the tree under `root`. Freeing a string or releasing an array is
+    /// not reading it: the frees ownership places before every store and at the end would
+    /// otherwise make every one look used.
     fn reads_in(&self, root: NodeId, read: &mut VariableSet) {
         let arena = &self.function.arena;
         let mut pending = vec![root];
         while let Some(node_id) = pending.pop() {
             match arena.operations[node_id] {
                 Operation::RuntimeCall {
-                    function: RuntimeFunction::StrFree,
+                    function: RuntimeFunction::StrFree | RuntimeFunction::ArrayRelease,
                     ..
                 } => continue,
                 Operation::ReadLocal(local_id) => {
@@ -547,6 +547,61 @@ mod tests {
         );
         let src = "f(): int is\n    t = 'x'\n    0\nf()";
         assert_eq!(diagnostics_in(src, 0), found(&[("unused-variable", "t")]));
+    }
+
+    // --- array memory (0021) ---------------------------------------------------------------
+
+    #[test]
+    fn releasing_an_array_is_not_reading_it() {
+        assert_eq!(
+            diagnostics(indoc! {"
+                a = [1]
+                a = [2]
+                a
+            "}),
+            found(&[("dead-store", "a")])
+        );
+        assert_eq!(
+            diagnostics(indoc! {"
+                a = [1]
+                0
+            "}),
+            found(&[("unused-variable", "a")])
+        );
+        let src = indoc! {"
+            f(): int is
+                t = [1, 2; 3, 4]
+                0
+            f()
+        "};
+        assert_eq!(diagnostics_in(src, 0), found(&[("unused-variable", "t")]));
+    }
+
+    #[test]
+    fn an_element_write_unsharing_its_array_is_not_a_dead_store() {
+        // `a = array_unique(a)` before each element write is a store the write itself reads.
+        assert!(
+            diagnostics(indoc! {"
+                a = [1, 2]
+                a[0] = 9
+                a[1] += 1
+                a[0..1] = 0
+                a
+            "})
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn retaining_a_copied_array_reads_it() {
+        assert!(
+            diagnostics(indoc! {"
+                a = [1, 2]
+                b = a
+                b
+            "})
+            .is_empty()
+        );
     }
 
     // --- return (0018) ---------------------------------------------------------------------
