@@ -9,8 +9,13 @@
 //!
 //! Scoping mirrors the language: `scopes[0]` is global; a function pushes a frame seeded with its
 //! parameters. A bare name resolves against the innermost frame only (never reaching globals from
-//! inside a function); `::name` always targets the global frame. Function signatures are recorded
-//! *after* each definition is analysed, giving define-before-use with no recursion.
+//! inside a function); `::name` always targets the global frame.
+//!
+//! Two phases (0022): every function's signature is recorded first, so a call may name a function
+//! defined anywhere, itself included, with no forward declaration. The bodies and the top-level
+//! code are then checked in order. Last come the rules that need the whole program: the order of
+//! top-level calls and globals ([`call_graph`]) and recursion that can never return
+//! ([`recursion`]).
 
 use rustc_hash::FxHashMap;
 
@@ -18,7 +23,11 @@ use crate::diagnostic::{Diagnose, Diagnostic, DiagnosticCode};
 use crate::lexer::Span;
 use crate::parser::{BuiltinMember, Node, PinpType, ProgramAst, SymId, TopLevel};
 
+use call_graph::CallGraph;
+
 mod analyzer;
+mod call_graph;
+mod recursion;
 
 #[cfg(test)]
 mod tests;
@@ -164,7 +173,9 @@ pub fn analyze(ast: &mut ProgramAst) -> Result<(), SemaError> {
         current_function: None,
         loops: Vec::new(),
         iterated: Vec::new(),
+        call_graph: CallGraph::default(),
     };
+    analyzer.record_signatures(top_level)?;
     for item in top_level.iter() {
         let result = match item {
             TopLevel::Stmt(stmt) => analyzer.analyze_stmt(stmt).map(|_| ()),
@@ -176,7 +187,14 @@ pub fn analyze(ast: &mut ProgramAst) -> Result<(), SemaError> {
             span: analyzer.current_span,
         })?;
     }
-    Ok(())
+    analyzer.call_graph.check_top_level_calls(analyzer.names)?;
+    recursion::check(
+        top_level,
+        analyzer.nodes,
+        analyzer.names,
+        analyzer.spans,
+        &analyzer.funcs,
+    )
 }
 
 struct Analyzer<'ast, 'src> {
@@ -212,4 +230,6 @@ struct Analyzer<'ast, 'src> {
     /// The arrays the enclosing `for`s walk, by name and the index of the scope frame holding
     /// them; a write to one is rejected (0021).
     iterated: Vec<(SymId, usize)>,
+    /// Calls and global uses, for the rules that need the whole program (0022).
+    call_graph: CallGraph,
 }

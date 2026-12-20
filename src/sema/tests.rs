@@ -475,11 +475,24 @@ fn call_arg_type_mismatch_is_error() {
 }
 
 #[test]
-fn call_before_definition_is_error() {
+fn a_call_may_come_before_the_definition() {
+    // Was `call_before_definition_is_error` until 0022: phase 1 records every signature first.
+    assert_eq!(
+        root_type(indoc! {"
+                x = foo(1)
+                foo(x: int): int is x
+                x
+            "}),
+        PinpType::Int
+    );
+}
+
+#[test]
+fn a_call_to_a_function_defined_nowhere_is_still_an_error() {
     assert!(matches!(
         sema_error(indoc! {"
                 foo(1)
-                foo(x: int): int is x
+                bar(x: int): int is x
             "}),
         SemaErrorKind::UnknownSymbol(_)
     ));
@@ -4682,4 +4695,593 @@ fn modifying_while_iterating_carries_its_code() {
         "}),
         DiagnosticCode::ModifiedWhileIterating
     );
+}
+
+// --- recursion (0022) ----------------------------------------------------------------------
+
+#[test]
+fn a_function_may_call_itself() {
+    accepted(indoc! {"
+        fact(n: int): int is
+            if n <= 1
+                return 1
+            n * fact(n - 1)
+        fact(5)
+    "});
+}
+
+#[test]
+fn functions_may_call_each_other_in_either_order() {
+    accepted(indoc! {"
+        is_even(n: int): bool is
+            if n == 0
+                return true
+            is_odd(n - 1)
+        is_odd(n: int): bool is
+            if n == 0
+                return false
+            is_even(n - 1)
+        is_even(10)
+    "});
+}
+
+#[test]
+fn a_cycle_of_three_with_a_way_out_is_accepted() {
+    accepted(indoc! {"
+        a(n: int): int is
+            if n <= 0
+                return 0
+            b(n - 1)
+        b(n: int): int is c(n)
+        c(n: int): int is a(n)
+        a(9)
+    "});
+}
+
+#[test]
+fn a_body_may_call_a_function_defined_below_it() {
+    accepted(indoc! {"
+        outer(n: int): int is inner(n) + 1
+        inner(n: int): int is n * 2
+        outer(3)
+    "});
+}
+
+#[test]
+fn a_forward_call_has_the_callee_s_type() {
+    assert_eq!(
+        root_type(indoc! {"
+            y = half(3)
+            half(n: int): float is n / 2
+            y
+        "}),
+        PinpType::Float
+    );
+    assert_eq!(
+        root_type("x = later('a')\nlater(s: str): str is s + '!'\nx"),
+        PinpType::Str
+    );
+}
+
+#[test]
+fn a_recursive_call_is_type_checked_like_any_call() {
+    for (call, what) in [
+        ("f(n, 1)", "arity"),
+        ("f(1.5)", "argument type"),
+        ("f('x')", "str"),
+    ] {
+        let src = format!("f(n: int): int is\n    if n <= 0\n        return 0\n    {call}\n");
+        assert!(
+            matches!(sema_error(&src), SemaErrorKind::Type(_)),
+            "{what}: `{call}` should be a type error"
+        );
+    }
+}
+
+#[test]
+fn a_recursive_result_takes_part_in_expressions() {
+    accepted(indoc! {"
+        stars(n: int): str is
+            if n <= 0
+                return ''
+            stars(n - 1) + '*'
+        stars(3).len
+    "});
+}
+
+#[test]
+fn recursion_may_appear_in_any_expression_position() {
+    for body in [
+        "a = [1, 2, 3]\n    a[f(n - 1) mod 3]",
+        "total = 0\n    for i in 0..f(n - 1)\n        total += i\n    total",
+        "if f(n - 1) > 0\n        return 1\n    0",
+        "b = [f(n - 1) for i in 1..2]\n    b[0]",
+        "x = f(n - 1) if n > 5 else 0\n    x",
+        "f(f(n - 1))",
+    ] {
+        accepted(&format!(
+            "f(n: int): int is\n    if n <= 0\n        return 0\n    {body}\nf(3)\n"
+        ));
+    }
+}
+
+#[test]
+fn a_parameter_may_have_the_function_s_name() {
+    accepted(indoc! {"
+        f(f: int): int is
+            if f <= 0
+                return 0
+            f(f - 1)
+        f(3)
+    "});
+}
+
+#[test]
+fn a_missing_return_is_still_reported_when_a_branch_recurses() {
+    assert_eq!(
+        sema_code(indoc! {"
+            f(n: int): int is
+                if n > 0
+                    return f(n - 1)
+        "}),
+        DiagnosticCode::MissingReturn
+    );
+}
+
+// --- PINP3012 duplicate-function ---
+
+fn duplicate_function(name: &str) -> SemaErrorKind {
+    coded(
+        DiagnosticCode::DuplicateFunction,
+        &format!("Function `{name}()` is already defined."),
+    )
+}
+
+#[test]
+fn a_second_definition_of_a_name_is_rejected() {
+    assert_eq!(
+        sema_error("f(): int is 1\nf(): int is 2\n"),
+        duplicate_function("f")
+    );
+}
+
+#[test]
+fn a_duplicate_with_another_signature_is_still_a_duplicate() {
+    assert_eq!(
+        sema_error("f(n: int): int is n\nf(): str is 'x'\n"),
+        duplicate_function("f")
+    );
+}
+
+#[test]
+fn a_duplicate_is_reported_even_if_nothing_calls_it() {
+    assert_eq!(
+        sema_error("f(): int is 1\ng(): int is 2\nf(): int is 3\nf(): int is 4\n"),
+        duplicate_function("f")
+    );
+}
+
+#[test]
+fn a_duplicate_is_found_before_a_body_is_checked() {
+    // Phase 1 sees both definitions, so the duplicate wins over the type error in the second body.
+    assert_eq!(
+        sema_error("f(): int is 1\nf(): int is 'x'\n"),
+        duplicate_function("f")
+    );
+}
+
+// --- PINP3013 global-used-before-assignment ---
+
+fn global_too_late(call: &str, global: &str, via: Option<&str>) -> SemaErrorKind {
+    let via = via
+        .map(|name| format!(" (in `{name}()`)"))
+        .unwrap_or_default();
+    coded(
+        DiagnosticCode::GlobalUsedBeforeAssignment,
+        &format!("`{call}()` uses `::{global}`{via}, which is assigned only after this call."),
+    )
+}
+
+#[test]
+fn a_top_level_call_may_not_use_a_global_assigned_below_it() {
+    assert_eq!(
+        sema_error(indoc! {"
+            x = show()
+            total = 40
+            show(): int is ::total
+        "}),
+        global_too_late("show", "total", None)
+    );
+}
+
+#[test]
+fn the_use_is_found_through_other_functions() {
+    assert_eq!(
+        sema_error(indoc! {"
+            x = report()
+            total = 40
+            report(): int is summarise()
+            summarise(): int is middle() + 1
+            middle(): int is ::total
+        "}),
+        global_too_late("report", "total", Some("middle"))
+    );
+}
+
+#[test]
+fn the_use_is_found_through_a_cycle() {
+    assert_eq!(
+        sema_error(indoc! {"
+            x = pong(3)
+            total = 1
+            ping(n: int): int is
+                if n == 0
+                    return ::total
+                pong(n - 1)
+            pong(n: int): int is ping(n)
+        "}),
+        global_too_late("pong", "total", Some("ping"))
+    );
+}
+
+#[test]
+fn every_kind_of_use_counts() {
+    for (global, setup, body) in [
+        ("total", "total = 1", "::total = 5\n    0"),
+        ("total", "total = 1", "::total += 5\n    0"),
+        ("a", "a = [0, 0]", "::a[0] = 1\n    0"),
+        ("a", "a = [0, 0]", "::a[1]"),
+        ("name", "name = 'x'", "f'{::name}'.len"),
+    ] {
+        let src = format!("x = use_it()\n{setup}\nuse_it(): int is\n    {body}\n");
+        assert_eq!(
+            sema_error(&src),
+            global_too_late("use_it", global, None),
+            "in:\n{src}"
+        );
+    }
+}
+
+#[test]
+fn a_call_anywhere_in_top_level_code_is_checked() {
+    for call_site in [
+        "for i in 1..3\n    x = show()",
+        "if true\n    x = show()",
+        "x = twice(show())",
+        "a = [show() for i in 1..3]",
+        "x = 1 if show() > 0 else 2",
+        "while show() > 100\n    x = 1",
+    ] {
+        let src = format!(
+            "twice(n: int): int is n * 2\n{call_site}\ntotal = 40\nshow(): int is ::total\n"
+        );
+        assert_eq!(
+            sema_error(&src),
+            global_too_late("show", "total", None),
+            "in:\n{src}"
+        );
+    }
+}
+
+#[test]
+fn a_call_after_the_assignment_is_accepted_even_from_above_the_definition() {
+    accepted(indoc! {"
+        total = 40
+        x = report()
+        report(): int is summarise()
+        summarise(): int is ::total + 2
+    "});
+}
+
+#[test]
+fn a_call_reaching_no_global_may_come_first() {
+    accepted(indoc! {"
+        x = later(2)
+        total = 40
+        later(n: int): int is n * 2
+    "});
+}
+
+#[test]
+fn calls_inside_function_bodies_are_not_checked_on_their_own() {
+    // `first` calls `second`, which uses a global assigned later; only a top-level call can run
+    // them, and the one here comes after the assignment.
+    accepted(indoc! {"
+        first(): int is second()
+        total = 1
+        second(): int is ::total
+        x = first()
+    "});
+}
+
+#[test]
+fn a_local_named_like_a_late_global_is_not_a_use() {
+    accepted(indoc! {"
+        x = f()
+        total = 1
+        f(): int is
+            total = 5
+            total
+    "});
+}
+
+#[test]
+fn the_first_offending_call_is_reported() {
+    assert_eq!(
+        sema_error(indoc! {"
+            x = second()
+            y = first()
+            total = 1
+            first(): int is ::total
+            second(): int is first()
+        "}),
+        global_too_late("second", "total", Some("first"))
+    );
+}
+
+// --- PINP3014 unconditional-recursion ---
+
+fn never_returns(message: &str) -> SemaErrorKind {
+    coded(DiagnosticCode::UnconditionalRecursion, message)
+}
+
+fn calls_itself(name: &str) -> SemaErrorKind {
+    never_returns(&format!(
+        "`{name}()` calls itself on every path, so it can never return."
+    ))
+}
+
+#[test]
+fn a_function_without_a_base_case_is_rejected() {
+    assert_eq!(
+        sema_error("f(n: int): int is f(n - 1)\n"),
+        calls_itself("f")
+    );
+}
+
+#[test]
+fn a_base_case_after_the_recursive_call_does_not_count() {
+    assert_eq!(
+        sema_error(indoc! {"
+            f(n: int): int is
+                x = f(n - 1)
+                if n == 0
+                    return 0
+                x
+        "}),
+        calls_itself("f")
+    );
+}
+
+#[test]
+fn recursion_on_every_path_is_rejected_wherever_it_happens() {
+    for body in [
+        // every arm of an if/elif/else
+        "if n > 0\n        return f(n - 1)\n    elif n < 0\n        return f(n + 1)\n    else\n        return f(1)",
+        // a returned value
+        "return f(n - 1)",
+        // the condition of a while, which runs at least once
+        "while f(n - 1) > 0\n        return 1\n    0",
+        // the body of loop..until, which runs at least once
+        "loop\n        x = f(n - 1)\n    until n > 0\n    0",
+        // the source of a for
+        "total = 0\n    for i in 0..f(n - 1)\n        total += i\n    total",
+        // the left operand of and
+        "if f(n - 1) > 0 and n > 0\n        return 1\n    0",
+        // an argument of another call
+        "g(f(n - 1))",
+    ] {
+        let src = format!("g(x: int): int is x\nf(n: int): int is\n    {body}\n");
+        assert_eq!(sema_error(&src), calls_itself("f"), "in:\n{src}");
+    }
+}
+
+#[test]
+fn a_void_function_without_a_way_out_is_rejected() {
+    assert_eq!(sema_error("f() is\n    f()\n"), calls_itself("f"));
+}
+
+#[test]
+fn a_cycle_of_two_without_a_way_out_is_rejected() {
+    assert_eq!(
+        sema_error(indoc! {"
+            ping(n: int): int is pong(n)
+            pong(n: int): int is ping(n + 1)
+        "}),
+        never_returns(
+            "`ping()` and `pong()` call each other on every path, so neither can return."
+        )
+    );
+}
+
+#[test]
+fn a_cycle_of_three_is_reported_at_its_first_member_in_cycle_order() {
+    assert_eq!(
+        sema_error(indoc! {"
+            a(n: int): int is c(n)
+            b(n: int): int is a(n + 1)
+            c(n: int): int is b(n - 1)
+        "}),
+        never_returns("`a()`, `c()` and `b()` call each other on every path, so none can return.")
+    );
+}
+
+#[test]
+fn a_function_that_only_calls_into_a_cycle_is_not_itself_reported() {
+    // `entry` never returns either, but the mistake is in the cycle; it is reported there.
+    assert_eq!(
+        sema_error(indoc! {"
+            entry(n: int): int is ping(n)
+            ping(n: int): int is pong(n)
+            pong(n: int): int is ping(n + 1)
+        "}),
+        never_returns(
+            "`ping()` and `pong()` call each other on every path, so neither can return."
+        )
+    );
+}
+
+#[test]
+fn a_way_out_on_any_path_is_accepted() {
+    for body in [
+        // a base case in an arm
+        "if n <= 0\n        return 0\n    f(n - 1)",
+        // recursion only in a while body, which may not run
+        "while n > 100\n        return f(n - 1)\n    0",
+        // recursion only in a for body
+        "total = 0\n    for i in 1..n\n        total += f(i - 1)\n    total",
+        // recursion only in the right operand of and / or
+        "if n > 0 and f(n - 1) > 0\n        return 1\n    0",
+        "if n <= 0 or f(n - 1) > 0\n        return 1\n    0",
+        // recursion only in one branch of an if expression
+        "x = f(n - 1) if n > 0 else 0\n    x",
+        // a break leaves loop..until before the call
+        "loop\n        if n <= 0\n            break\n        return f(n - 1)\n    until false\n    0",
+        // a labelled break from an inner loop leaves both
+        "loop @outer\n        while true\n            if n <= 0\n                break @outer\n            return f(n - 1)\n    until false\n    0",
+    ] {
+        accepted(&format!("f(n: int): int is\n    {body}\nf(3)\n"));
+    }
+}
+
+#[test]
+fn an_endless_loop_without_recursion_is_not_reported() {
+    accepted(indoc! {"
+        spin(): int is
+            loop
+                x = 1
+            until false
+            0
+    "});
+}
+
+#[test]
+fn a_missed_case_is_left_to_the_runtime_guard() {
+    // The analysis does not fold constants: `if false` counts as a way out. Not an error here;
+    // PINP3015 (below) or the stack guard catches what this misses.
+    accepted(indoc! {"
+        f(n: int): int is
+            if false
+                return 0
+            f(n - 1)
+    "});
+}
+
+// --- PINP3015 unchanged-recursion ---
+
+fn unchanged(name: &str) -> SemaErrorKind {
+    coded(
+        DiagnosticCode::UnchangedRecursion,
+        &format!(
+            "`{name}()` calls itself with its own parameters unchanged, so this call can never return."
+        ),
+    )
+}
+
+#[test]
+fn a_self_call_with_the_same_parameter_is_rejected() {
+    assert_eq!(
+        sema_error(indoc! {"
+            fact(n: int): int is
+                if n <= 1
+                    return 1
+                n * fact(n)
+        "}),
+        unchanged("fact")
+    );
+}
+
+#[test]
+fn several_parameters_in_order_are_rejected() {
+    assert_eq!(
+        sema_error(indoc! {"
+            gcd(a: int, b: int): int is
+                if b == 0
+                    return a
+                gcd(a, b)
+        "}),
+        unchanged("gcd")
+    );
+}
+
+#[test]
+fn an_unchanged_call_on_a_path_never_taken_is_still_rejected() {
+    assert_eq!(
+        sema_error(indoc! {"
+            f(n: int): int is
+                if false
+                    return f(n)
+                n
+        "}),
+        unchanged("f")
+    );
+}
+
+#[test]
+fn a_function_without_parameters_calling_itself_is_unchanged() {
+    assert_eq!(
+        sema_error(indoc! {"
+            f(): int is
+                if false
+                    return 1
+                f()
+        "}),
+        unchanged("f")
+    );
+}
+
+#[test]
+fn a_call_that_never_returns_is_reported_as_unconditional_first() {
+    assert_eq!(sema_error("f(n: int): int is f(n)\n"), calls_itself("f"));
+}
+
+#[test]
+fn changed_state_is_accepted() {
+    for program in [
+        // an argument changes
+        "gcd(a: int, b: int): int is\n    if b == 0\n        return a\n    gcd(b, a mod b)\ngcd(12, 8)",
+        // a constant argument
+        "f(n: int): int is\n    if n == 0\n        return 0\n    f(0)\nf(3)",
+        // a parameter is assigned
+        "f(n: int): int is\n    if n <= 0\n        return 0\n    n -= 1\n    f(n)\nf(3)",
+        // a global is written
+        "count = 0\nf(n: int): int is\n    if ::count > 3\n        return n\n    ::count += 1\n    f(n)\nf(3)",
+        // another function is called, which may write a global
+        "count = 0\nbump() is\n    ::count += 1\nf(n: int): int is\n    if ::count > 3\n        return n\n    bump()\n    f(n)\nf(3)",
+        // a for variable with the parameter's name is another binding
+        "f(n: int): int is\n    if n <= 0\n        return 0\n    total = 0\n    for n in 0..<1\n        total += f(n)\n    total\nf(3)",
+        // so is a comprehension variable
+        "f(n: int): int is\n    if n <= 0\n        return 0\n    b = [f(n) for n in 0..<1]\n    b[0]\nf(3)",
+        // a str parameter changes
+        "f(s: str): int is\n    if s.len > 3\n        return 0\n    f(s + 'x')\nf('')",
+    ] {
+        accepted(program);
+    }
+}
+
+#[test]
+fn a_call_in_the_statement_that_first_assigns_the_global_comes_before_it() {
+    // The global holds a value only once its whole statement has run.
+    for first_assignment in [
+        "total = report()",
+        "total, x = 1, report()",
+        "x = total = report()",
+    ] {
+        let src = format!("{first_assignment}\nreport(): int is ::total\n");
+        assert_eq!(
+            sema_error(&src),
+            global_too_late("report", "total", None),
+            "in:\n{src}"
+        );
+    }
+    accepted("total = 1\ntotal = report()\nreport(): int is ::total\n");
+}
+
+#[test]
+fn a_name_assigned_inside_a_top_level_block_is_not_a_global() {
+    // Block-scoped at the top level too, so a function cannot use it at all.
+    assert!(matches!(
+        sema_error("if true\n    total = 1\nf(): int is ::total\n"),
+        SemaErrorKind::UnknownSymbol(_)
+    ));
 }

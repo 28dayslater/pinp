@@ -15,14 +15,14 @@ PINP works toward two targets that test different things:
   Julia, and others. Its programs are small, single-file, and run for seconds, so it says
   little about compile latency or code organisation. That is what Target A is for.
 
-## Where PINP stands (after 0021)
+## Where PINP stands (after 0022)
 
 | Have | Missing |
 |---|---|
-| `int`, `float`, `bool`, `str` | recursion (0022) |
-| fixed-shape arrays and matrices, value semantics, freed by count (0021) | arrays as parameters and results |
+| `int`, `float`, `bool`, `str` | arrays as parameters and results (0025) |
+| fixed-shape arrays and matrices, value semantics, freed by count (0021) | |
 | comprehensions, slices, `identity` | arrays whose length is known only at run time |
-| functions with scalar and `str` parameters | output (`print`), formatted numbers, byte output |
+| functions with scalar and `str` parameters; recursion, calls in any order, a stack guard (0022) | output (`print`), formatted numbers, byte output |
 | every loop form, `break`/`continue`, labels, `return` | math (`sqrt`, `abs`, …) and conversions (`int`, `float`) |
 | `::` globals | command-line arguments |
 | strings: literals, concatenation, comparison, `.len`, f-strings | records (classes), recursive data |

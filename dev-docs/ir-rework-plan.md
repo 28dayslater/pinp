@@ -156,7 +156,7 @@ ones marked **skeleton** change the IR's structure, so they are decided before t
 |---|---|---|
 | `return` | **done** ([0018](../specs/0018-return.md)) | a structured `Return` statement; `flatten` ends its block with the `Return` terminator |
 | `break` / `continue` | **done** ([0019](../specs/0019-loops.md)), with trailing `@label`s | structured `Break`/`Continue` carrying a loop depth; `flatten` makes them gotos |
-| recursion | planned for **0022** | none in the IR; interprocedural summaries over strongly connected components |
+| recursion | **done** ([0022](../specs/0022-recursion.md)) | none in the IR; a call graph in sema (`sema/call_graph.rs`), and a stack guard on entry to each function; interprocedural summaries in the analyses still to come |
 | closures | planned; **captures are immutable** | `MakeClosure { function, captures }`, an indirect call, function types |
 | algebraic data types + `match` | planned | see below — additive, but the largest item |
 | error handling | **no exceptions**; Rust-style `Result` (`Ok`/`Error`), no `Option`/`None`; syntax deliberately less verbose than Rust's, designed in its own iteration; runtime errors stay aborts (as Rust's panics) | none beyond ADTs and early `return`; any sugar desugars to an `If` on the tag |

@@ -55,6 +55,30 @@ impl Analyzer<'_, '_> {
         self.names[sym_id.value()]
     }
 
+    /// Phase 1: records every function's signature before any body is checked, so a call may name
+    /// a function defined anywhere. A second definition of a name is an error: a call could not
+    /// tell which one it meant.
+    pub(super) fn record_signatures(&mut self, top_level: &[TopLevel]) -> Result<(), SemaError> {
+        for item in top_level {
+            let TopLevel::Func(func) = item else {
+                continue;
+            };
+            let signature = Signature {
+                params: func.params.iter().map(|param| param.param_type).collect(),
+                return_type: func.return_type,
+            };
+            if self.funcs.insert(func.name, signature).is_some() {
+                let message = format!("Function `{}()` is already defined.", self.name(func.name));
+                return Err(SemaError {
+                    kind: SemaErrorKind::Coded(DiagnosticCode::DuplicateFunction, message),
+                    span: func.name_span,
+                });
+            }
+            self.call_graph.add_function(func.name);
+        }
+        Ok(())
+    }
+
     pub(super) fn analyze_func(&mut self, func: &FuncDef) -> Result<(), SemaErrorKind> {
         // Built-in names are reserved; a user definition with same name is an error.
         // NOTE: when the list of buil-ins grows, we will need to consult internal
@@ -120,15 +144,6 @@ impl Analyzer<'_, '_> {
             }
             _ => {}
         }
-        // Register only now: a call can reach a function only after its definition (so no forward
-        // references and no recursion).
-        self.funcs.insert(
-            func.name,
-            Signature {
-                params: func.params.iter().map(|param| param.param_type).collect(),
-                return_type: func.return_type,
-            },
-        );
         Ok(())
     }
 
@@ -169,6 +184,18 @@ impl Analyzer<'_, '_> {
                         group.iter().zip(spans).zip(value_types.iter().zip(values))
                     {
                         self.assign_place(*place, *target_span, *value, *value_type)?;
+                    }
+                }
+                // Only an assignment at the top level, outside any block, creates a global. It holds
+                // its value once the whole statement has run: in `total = report()`, `report()`
+                // still sees no `total`.
+                if self.scopes.len() == 1 {
+                    let statement_end = values.iter().map(|value| self.spans[value.value()].end);
+                    let statement_end = statement_end.max().unwrap_or_default();
+                    for place in target_lists.iter().flatten() {
+                        if let Place::Local(sym_id) = place {
+                            self.call_graph.record_assignment(*sym_id, statement_end);
+                        }
                     }
                 }
                 Ok(false)
@@ -472,7 +499,7 @@ impl Analyzer<'_, '_> {
     ) -> Result<(), SemaErrorKind> {
         self.check_not_iterated(place, target_span)?;
         match place {
-            Place::Global(sym_id) => match self.scopes[0].get(&sym_id).copied() {
+            Place::Global(sym_id) => match self.global_type(sym_id) {
                 None => {
                     let kind = SemaErrorKind::UnknownSymbol(format!(
                         "Unknown global `::{}`.",
@@ -630,7 +657,9 @@ impl Analyzer<'_, '_> {
                 let right_type = self.analyze_expr(rhs)?;
                 self.bin_type(op, left_type, right_type)?
             }
-            Node::Call { callee, args } => self.call_type(callee, &args)?,
+            Node::Call { callee, args } => {
+                self.call_type(callee, &args, self.spans[expr_id.value()])?
+            }
             Node::If { arms, else_block } => self.if_type(&arms, else_block.as_ref())?,
             Node::Range {
                 start,
@@ -1411,14 +1440,24 @@ impl Analyzer<'_, '_> {
     }
 
     /// The type of a `::global`, looked up in the global frame.
-    fn lookup_global(&self, sym_id: SymId) -> Result<PinpType, SemaErrorKind> {
-        self.scopes[0].get(&sym_id).copied().ok_or_else(|| {
+    fn lookup_global(&mut self, sym_id: SymId) -> Result<PinpType, SemaErrorKind> {
+        self.global_type(sym_id).ok_or_else(|| {
             SemaErrorKind::UnknownSymbol(format!("Unknown global `::{}`.", self.name(sym_id)))
         })
     }
 
+    /// The type of the global `sym_id`, if it is assigned yet. Every `::name` comes through here,
+    /// so a function's use of a global is recorded in one place (0022).
+    fn global_type(&mut self, sym_id: SymId) -> Option<PinpType> {
+        let global_type = self.scopes[0].get(&sym_id).copied()?;
+        if let Some((function, _)) = self.current_function {
+            self.call_graph.record_global_use(function, sym_id);
+        }
+        Some(global_type)
+    }
+
     /// The type a [`Place`] reads — a bare local or a `::global`. Used to resolve f-string holes.
-    fn place_type(&self, place: Place) -> Result<PinpType, SemaErrorKind> {
+    fn place_type(&mut self, place: Place) -> Result<PinpType, SemaErrorKind> {
         match place {
             Place::Local(sym_id) => self.lookup_local(sym_id),
             Place::Global(sym_id) => self.lookup_global(sym_id),
@@ -1511,7 +1550,12 @@ impl Analyzer<'_, '_> {
 
     /// Types a call: the callee must be defined, with matching arity and assignable arguments.
     /// Compiler built-ins are intercepted by name before the normal user-function path.
-    fn call_type(&mut self, callee: SymId, args: &[ExprId]) -> Result<PinpType, SemaErrorKind> {
+    fn call_type(
+        &mut self,
+        callee: SymId,
+        args: &[ExprId],
+        span: Span,
+    ) -> Result<PinpType, SemaErrorKind> {
         match self.name(callee) {
             "identity" => return self.identity_call_type(args),
             "str" => return self.str_call_type(args),
@@ -1524,6 +1568,8 @@ impl Analyzer<'_, '_> {
                 self.name(callee)
             ))
         })?;
+        let caller = self.current_function.map(|(name, _)| name);
+        self.call_graph.record_call(caller, callee, span);
         if args.len() != signature.params.len() {
             return Err(SemaErrorKind::Type(format!(
                 "Function `{}` expects {} argument(s), got {}.",

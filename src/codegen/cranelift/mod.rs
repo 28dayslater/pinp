@@ -11,6 +11,7 @@
 
 use cranelift_codegen::Context;
 use cranelift_codegen::entity::packed_option::ReservedValue;
+use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types::{F64, I8, I64};
 use cranelift_codegen::ir::{
     AbiParam, Block, FuncRef, GlobalValue, InstBuilder, MemFlagsData, Signature, TrapCode, Type,
@@ -174,6 +175,11 @@ struct ProgramEmitter<'program> {
     runtime_functions: FxHashMap<&'static str, FuncId>,
     /// NUL-terminated byte strings — string literals and error messages — by content.
     texts: FxHashMap<Vec<u8>, DataId>,
+    /// The lowest stack address the program's functions may reach, stored by the entry on each run
+    /// (0022). A module global rather than a thread-local: a compiled program runs on one thread.
+    stack_limit: DataId,
+    /// Each function's stack-overflow message, which names it.
+    overflow_messages: IdVec<FunctionId, String>,
 }
 
 impl<'program> ProgramEmitter<'program> {
@@ -184,6 +190,16 @@ impl<'program> ProgramEmitter<'program> {
         ast: &'program ProgramAst,
         entry: FunctionId,
     ) -> Result<Self, String> {
+        let mut module = module;
+        let stack_limit = module
+            .declare_data("stack_limit", Linkage::Local, true, false)
+            .map_err(error)?;
+        let mut description = DataDescription::new();
+        description.define_zeroinit(8);
+        description.set_align(8);
+        module
+            .define_data(stack_limit, &description)
+            .map_err(error)?;
         let mut emitter = ProgramEmitter {
             module,
             tables,
@@ -193,8 +209,16 @@ impl<'program> ProgramEmitter<'program> {
             globals: IdVec::default(),
             runtime_functions: FxHashMap::default(),
             texts: FxHashMap::default(),
+            stack_limit,
+            overflow_messages: IdVec::default(),
         };
-        for (function_id, _) in tables.signatures.iter() {
+        for (function_id, pinp_signature) in tables.signatures.iter() {
+            let function_name = pinp_signature
+                .name
+                .map_or("", |name| ast.names[name.value()]);
+            emitter.overflow_messages.push(format!(
+                "Stack overflow in `{function_name}()`: the recursion is too deep."
+            ));
             let signature = emitter.signature(function_id);
             let (name, linkage) = match function_id == entry {
                 true => (ENTRY.to_string(), Linkage::Export),
@@ -370,6 +394,7 @@ impl<'emit, 'program> FunctionEmitter<'emit, 'program> {
             self.builder.switch_to_block(self.blocks[block_id]);
             if block_id == entry {
                 self.emit_parameters();
+                self.emit_stack_guard();
             }
             for &statement in function.arena.items(block.statements) {
                 self.emit_statement(statement);
@@ -396,6 +421,32 @@ impl<'emit, 'program> FunctionEmitter<'emit, 'program> {
         for (index, &parameter) in parameters[..parameter_words].iter().enumerate() {
             self.builder.def_var(self.variables[index], parameter);
         }
+    }
+
+    /// The entry reads the running thread's stack limit and stores it; every other function
+    /// raises "Stack overflow" if its stack pointer is already below the limit (0022). One load,
+    /// one compare and one branch per call, the error path out of line.
+    fn emit_stack_guard(&mut self) {
+        let limit_address = self.data_address(self.program.stack_limit);
+        if self.function.id == self.program.entry {
+            let limit = self.call_runtime("pinp_stack_limit", &[], &[I64], &[]);
+            let limit = limit.as_slice()[0];
+            self.builder
+                .ins()
+                .store(MemFlagsData::trusted(), limit, limit_address, 0);
+            return;
+        }
+        let limit = self
+            .builder
+            .ins()
+            .load(I64, MemFlagsData::trusted(), limit_address, 0);
+        let stack_pointer = self.builder.ins().get_stack_pointer(I64);
+        let failed = self
+            .builder
+            .ins()
+            .icmp(IntCC::UnsignedLessThan, stack_pointer, limit);
+        let message = self.program.overflow_messages[self.function.id].clone();
+        self.emit_check(failed, &message);
     }
 
     fn emit_statement(&mut self, statement: NodeId) {
@@ -468,7 +519,7 @@ impl<'emit, 'program> FunctionEmitter<'emit, 'program> {
 
     /// Raises the runtime error `message` when `failed` is true: the block ends with a branch to a
     /// cold block calling the runtime, and emission continues in a new block.
-    fn emit_check(&mut self, failed: Value, message: &'static str) {
+    fn emit_check(&mut self, failed: Value, message: &str) {
         let error_block = self.builder.create_block();
         let continue_block = self.builder.create_block();
         self.builder.set_cold_block(error_block);

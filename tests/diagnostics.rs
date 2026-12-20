@@ -620,3 +620,64 @@ fn a_stray_at_sign_points_at_itself() {
     assert_eq!(lex_failure(src).0, 1);
     assert_eq!(lex_failure(src).1, 15);
 }
+
+// --- recursion (0022) ---
+
+#[test]
+fn a_duplicate_function_points_at_the_second_name() {
+    let src = indoc! {"
+        f(): int is 1
+        g(): int is 2
+        f(): int is 3
+    "};
+    assert_eq!(sema_failure(src), (3, 1, "f".to_string()));
+    assert_eq!(
+        sema_rendered(src),
+        "3:1: error[PINP3012]: Function `f()` is already defined."
+    );
+}
+
+#[test]
+fn a_global_used_too_early_points_at_the_call() {
+    let src = indoc! {"
+        x = report()
+        total = 40
+        report(): int is summarise()
+        summarise(): int is ::total
+    "};
+    assert_eq!(sema_failure(src), (1, 5, "report()".to_string()));
+    assert_eq!(
+        sema_rendered(src),
+        "1:5: error[PINP3013]: `report()` uses `::total` (in `summarise()`), which is assigned only after this call."
+    );
+}
+
+#[test]
+fn unconditional_recursion_points_at_the_function_name() {
+    let src = indoc! {"
+        helper(n: int): int is n
+        loop_forever(n: int): int is
+            x = loop_forever(n - 1)
+            x
+    "};
+    assert_eq!(sema_failure(src), (2, 1, "loop_forever".to_string()));
+    assert_eq!(
+        sema_rendered(src),
+        "2:1: error[PINP3014]: `loop_forever()` calls itself on every path, so it can never return."
+    );
+}
+
+#[test]
+fn unchanged_recursion_points_at_the_call() {
+    let src = indoc! {"
+        fact(n: int): int is
+            if n <= 1
+                return 1
+            n * fact(n)
+    "};
+    assert_eq!(sema_failure(src), (4, 9, "fact(n)".to_string()));
+    assert_eq!(
+        sema_rendered(src),
+        "4:9: error[PINP3015]: `fact()` calls itself with its own parameters unchanged, so this call can never return."
+    );
+}

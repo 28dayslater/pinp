@@ -1174,3 +1174,33 @@ fn strings_and_arrays_together_balance() {
     ));
     assert_eq!(value, PinpValue::Int(3 * LONG.len() as i64));
 }
+
+// --- recursion (0022) ---
+
+#[test]
+fn every_frame_frees_its_strings_at_any_depth() {
+    for depth in [1, 10, 1000] {
+        let value = run_balanced(&format!(
+            "build(n: int): str is\n    if n == 0\n        return '{LONG}'\n    inner = build(n - 1)\n    inner + 'x'\nbuild({depth})"
+        ));
+        assert_eq!(as_str(value), format!("{LONG}{}", "x".repeat(depth)));
+    }
+}
+
+#[test]
+fn every_frame_releases_its_arrays_at_any_depth() {
+    for depth in [1_i64, 10, 1000] {
+        let value = run_balanced(&format!(
+            "walk(n: int): int is\n    if n == 0\n        return 0\n    a = [n, n]\n    b = a\n    b[0] = 1\n    a[1] + walk(n - 1)\nwalk({depth})"
+        ));
+        assert_eq!(value, PinpValue::Int(depth * (depth + 1) / 2));
+    }
+}
+
+#[test]
+fn mutual_recursion_with_strings_is_balanced() {
+    let value = run_balanced(&format!(
+        "ping(n: int): str is\n    if n == 0\n        return '{LONG}'\n    pong(n - 1) + 'i'\npong(n: int): str is ping(n) + 'o'\nping(6)"
+    ));
+    assert!(as_str(value).starts_with(LONG));
+}

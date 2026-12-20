@@ -61,6 +61,14 @@ pub enum DiagnosticCode {
     ShadowedLabel,
     /// A write to an array inside the body of a `for` that walks it.
     ModifiedWhileIterating,
+    /// A second function definition with a name already defined.
+    DuplicateFunction,
+    /// A top-level call that reaches a use of a global assigned only after it.
+    GlobalUsedBeforeAssignment,
+    /// Functions that call themselves, or each other, on every path, so none can return.
+    UnconditionalRecursion,
+    /// A self-call passing the function its own parameters while nothing else changes.
+    UnchangedRecursion,
 }
 
 /// Everything a rule is, in one row.
@@ -96,6 +104,10 @@ impl DiagnosticCode {
         DiagnosticCode::UnknownLabel,
         DiagnosticCode::ShadowedLabel,
         DiagnosticCode::ModifiedWhileIterating,
+        DiagnosticCode::DuplicateFunction,
+        DiagnosticCode::GlobalUsedBeforeAssignment,
+        DiagnosticCode::UnconditionalRecursion,
+        DiagnosticCode::UnchangedRecursion,
     ];
 
     /// The rule's row. The accessors below read from here, so a variant is edited in one place.
@@ -201,6 +213,30 @@ impl DiagnosticCode {
                 code: "PINP3011",
                 name: "modified-while-iterating",
                 description: "Writes to an array inside a `for` that walks it.",
+                severity: Severity::Error,
+            },
+            DiagnosticCode::DuplicateFunction => RuleInfo {
+                code: "PINP3012",
+                name: "duplicate-function",
+                description: "Two functions defined with one name.",
+                severity: Severity::Error,
+            },
+            DiagnosticCode::GlobalUsedBeforeAssignment => RuleInfo {
+                code: "PINP3013",
+                name: "global-used-before-assignment",
+                description: "Top-level calls reaching a global assigned only after them.",
+                severity: Severity::Error,
+            },
+            DiagnosticCode::UnconditionalRecursion => RuleInfo {
+                code: "PINP3014",
+                name: "unconditional-recursion",
+                description: "Functions that recurse on every path and so can never return.",
+                severity: Severity::Error,
+            },
+            DiagnosticCode::UnchangedRecursion => RuleInfo {
+                code: "PINP3015",
+                name: "unchanged-recursion",
+                description: "Self-calls that repeat the caller's state exactly.",
                 severity: Severity::Error,
             },
         }
@@ -350,6 +386,13 @@ mod tests {
         assert_eq!(DiagnosticCode::UnknownLabel.code(), "PINP3009");
         assert_eq!(DiagnosticCode::ShadowedLabel.code(), "PINP3010");
         assert_eq!(DiagnosticCode::ModifiedWhileIterating.code(), "PINP3011");
+        assert_eq!(DiagnosticCode::DuplicateFunction.code(), "PINP3012");
+        assert_eq!(
+            DiagnosticCode::GlobalUsedBeforeAssignment.code(),
+            "PINP3013"
+        );
+        assert_eq!(DiagnosticCode::UnconditionalRecursion.code(), "PINP3014");
+        assert_eq!(DiagnosticCode::UnchangedRecursion.code(), "PINP3015");
         assert_eq!(DiagnosticCode::BreakAsValue.name(), "break-as-value");
         assert_eq!(DiagnosticCode::ContinueAsValue.name(), "continue-as-value");
         assert_eq!(
@@ -365,6 +408,22 @@ mod tests {
         assert_eq!(
             DiagnosticCode::ModifiedWhileIterating.name(),
             "modified-while-iterating"
+        );
+        assert_eq!(
+            DiagnosticCode::DuplicateFunction.name(),
+            "duplicate-function"
+        );
+        assert_eq!(
+            DiagnosticCode::GlobalUsedBeforeAssignment.name(),
+            "global-used-before-assignment"
+        );
+        assert_eq!(
+            DiagnosticCode::UnconditionalRecursion.name(),
+            "unconditional-recursion"
+        );
+        assert_eq!(
+            DiagnosticCode::UnchangedRecursion.name(),
+            "unchanged-recursion"
         );
 
         let codes: FxHashSet<&str> = DiagnosticCode::ALL.iter().map(|code| code.code()).collect();
@@ -402,11 +461,15 @@ mod tests {
                 | DiagnosticCode::ContinueOutsideLoop
                 | DiagnosticCode::UnknownLabel
                 | DiagnosticCode::ShadowedLabel
-                | DiagnosticCode::ModifiedWhileIterating => true,
+                | DiagnosticCode::ModifiedWhileIterating
+                | DiagnosticCode::DuplicateFunction
+                | DiagnosticCode::GlobalUsedBeforeAssignment
+                | DiagnosticCode::UnconditionalRecursion
+                | DiagnosticCode::UnchangedRecursion => true,
             };
             assert!(listed);
         }
-        assert_eq!(DiagnosticCode::ALL.len(), 17);
+        assert_eq!(DiagnosticCode::ALL.len(), 21);
     }
 
     #[test]

@@ -33,6 +33,7 @@ const EXPORTED_SYMBOLS: &[&str] = &[
     "pinp_memory_info",
     "pinp_runtime_error",
     "pinp_run",
+    "pinp_stack_limit",
     "pinp_str_from_cstr",
     "pinp_str_free",
     "pinp_str_concat",
