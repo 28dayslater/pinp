@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end `str` function arguments (0020): the values that reach a function, the caller's
 //! strings left untouched, and the argument shapes the ownership rules treat differently. The

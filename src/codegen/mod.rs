@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! The backend: a type-checked program compiled to machine code by Cranelift and run.
 //!

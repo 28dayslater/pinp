@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 //
 // Builds the pinp runtime — the mimalloc allocator plus our thin `pinp_*` shim
 // (src/runtime/) — and links it into the pinp binary.

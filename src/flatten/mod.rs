@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Flattening: a structured function rewritten as its control-flow graph — the flat level.
 //!

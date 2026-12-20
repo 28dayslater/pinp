@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end multiple-target assignment: parallel (`a, b = 1, 2`), swap, and chained
 //! (`a = b = c`).

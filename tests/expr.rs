@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end expression evaluation: pinp source is JIT-compiled and run, and the
 //! computed value is verified.

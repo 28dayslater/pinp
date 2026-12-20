@@ -9,9 +9,11 @@ that makes things previously impossible possible and normal.
 
 ### Project values
 
-PINP is open-source software released under the MIT License. The license imposes no restrictions
-based on nationality, government, organization, or field of use, and this statement is not part
-of it and does not modify it.
+PINP is open-source software released under the MIT No Attribution License (MIT-0): anyone may
+use, copy, change, and redistribute it for any purpose, without even keeping a notice. We publish
+it for the general interest of humanity. The license imposes no restrictions based on nationality,
+government, organization, or field of use, and this statement is not part of it and does not
+modify it.
 
 We, the project's maintainers, nevertheless intend PINP to serve democratic, educational, scientific,
 and other civilian purposes, and the defence of free societies. We oppose the use of PINP by the

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end ranges: the `start..stop[:step]` value, the `for idx in <range>` loop, and the
 //! `value in <range>` membership test — including stepped, descending, first-class, variable, and

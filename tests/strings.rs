@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end strings: literals, `.len`, concatenation, f-string interpolation, the six
 //! comparisons, the `str(x)` conversion, and the `meminfo()` diagnostic — all round-tripped through

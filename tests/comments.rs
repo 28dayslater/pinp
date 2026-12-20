@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end evidence that comments and blank lines are ignored: a program peppered with both
 //! computes the same value as its stripped-down equivalent.

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! [`Arena`]: one function's nodes, their side tables, locals, and lists — and walks over them.
 

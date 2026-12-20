@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 //
 // The pinp runtime ABI: the C half of the surface that JIT-compiled pinp code
 // calls (the `pinp_str_*` half is Rust, src/runtime/string.rs). It is linked

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end `break` and `continue` (0019): leaving a loop or a pass, in every loop kind, through
 //! labels across nested loops, and over matrices.

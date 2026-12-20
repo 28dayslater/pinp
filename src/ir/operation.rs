@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! [`Operation`], the one node type of both levels, and what can be asked of a single node.
 

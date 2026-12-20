@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Typed ids and the containers the IR is built from: `IdVec` (owns items and creates their ids),
 //! `SideTable` (per-id data with a default), and `List` handles into a shared `ListPool`.

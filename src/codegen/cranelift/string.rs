@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Strings and the other runtime calls. A string is its 16-byte `PinpStr` descriptor, held as two
 //! words and passed by value; the runtime takes descriptors by address, so they are first stored

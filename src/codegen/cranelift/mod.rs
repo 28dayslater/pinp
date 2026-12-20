@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! The Cranelift backend: *emitting* — each flat-level function translated to Cranelift IR and
 //! compiled by Cranelift's JIT.

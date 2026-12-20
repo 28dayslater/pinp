@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! [`Printer`]: the IR as readable text, one line per node, children indented under their parent.
 //!
