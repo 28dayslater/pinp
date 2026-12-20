@@ -38,4 +38,9 @@ void pinp_runtime_error(const char *message);
 // `*error_out` is set to the error message instead.
 void pinp_run(void (*entry)(void *), void *result, const char **error_out);
 
+// The lowest stack address JIT code may reach on the calling thread, with a margin for the
+// runtime's own calls; 0 if the thread's stack bounds cannot be read. A function whose stack
+// pointer is below it on entry raises "Stack overflow" (0022).
+uintptr_t pinp_stack_limit(void);
+
 #endif // PINP_RUNTIME_H

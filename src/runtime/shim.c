@@ -5,7 +5,11 @@
 // allocation through here lets a leak check be exact, where mimalloc's own
 // process stats are only page-granular.
 
+// For pthread_getattr_np, which reports the running thread's stack bounds.
+#define _GNU_SOURCE
+
 #include "pinp_runtime.h"
+#include <pthread.h>
 #include <mimalloc.h>
 #include <setjmp.h>
 
@@ -48,6 +52,7 @@ void pinp_memory_info(pinp_mem_info *out) {
 static _Thread_local jmp_buf pinp_jmpbuf;
 static _Thread_local const char *pinp_pending_error = NULL;
 
+// TODO(KI-0010): the frames skipped by the longjmp never release their strings and arrays.
 void pinp_runtime_error(const char *message) {
     pinp_pending_error = message;
     longjmp(pinp_jmpbuf, 1);
@@ -61,4 +66,25 @@ void pinp_run(void (*entry)(void *), void *result, const char **error_out) {
     } else {
         *error_out = pinp_pending_error;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Stack guard (0022)
+// ---------------------------------------------------------------------------
+
+// Room left below the limit for what runs after a function's check: its own frame and the
+// runtime calls it makes (the allocator, the error path itself).
+#define PINP_STACK_MARGIN (64 * 1024)
+
+uintptr_t pinp_stack_limit(void) {
+    pthread_attr_t attributes;
+    void *lowest = NULL;
+    size_t size = 0;
+    if (pthread_getattr_np(pthread_self(), &attributes) == 0) {
+        pthread_attr_getstack(&attributes, &lowest, &size);
+        pthread_attr_destroy(&attributes);
+    }
+    // Stacks grow down, so the limit sits just above the lowest usable address. If the bounds
+    // cannot be read, 0 disables the guard rather than failing every call.
+    return lowest == NULL ? 0 : (uintptr_t)lowest + PINP_STACK_MARGIN;
 }
