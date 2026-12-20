@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Static analysis: the pass that answers questions about *how values flow* through a program.
 //!

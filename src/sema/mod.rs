@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Semantic analysis: the pass between [`crate::parser`] and code generation.
 //!

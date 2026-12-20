@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Recursive-descent parser with Pratt (precedence-climbing) expression parsing.
 //!

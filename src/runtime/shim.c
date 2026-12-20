@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 //
 // The pinp runtime shim over mimalloc. It owns the `pinp_*` ABI (see
 // pinp_runtime.h) and keeps byte-exact allocation bookkeeping: routing every

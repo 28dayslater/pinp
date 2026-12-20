@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end arrays: literal init, range-init comprehension, index read/write, `.len`,
 //! mutation, and bounds-check runtime errors.

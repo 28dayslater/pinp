@@ -134,7 +134,7 @@ src/codegen/cranelift/   Function<Flat> → Cranelift IR (the JIT)
 10. **Own containers in `src/ir`, no `cranelift-entity`** (decided 2026-09-28). The crate pins an
     "internal" Wasmtime crate at an exact version, so depending on it could break us at any
     Cranelift release; Cranelift's own dependency on it stays confined to the backend. Re-implemented
-    (not copied — its licence is Apache-2.0 WITH LLVM-exception, PINP is MIT): typed ids and
+    (not copied — its licence is Apache-2.0 WITH LLVM-exception, PINP is MIT-0): typed ids and
     `IdVec` (an id-indexed `Vec` that creates the ids); `SideTable` (per-id data with a default); `Option<Id>` via a `NonZeroU32` niche instead of
     `PackedOption`; a list pool following Cranelift's documented design — length prefix,
     power-of-two blocks, one free list per size class linked through the freed blocks. One tweak:

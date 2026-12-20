@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! [`Function`] and its two shapes: [`Structured`] (a body of nested statements) and [`Flat`]
 //! (basic blocks joined by [`Terminator`]s — the control-flow graph).

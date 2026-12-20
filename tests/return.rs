@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end `return` (0018): leaving a function early, from every kind of body, at any depth.
 

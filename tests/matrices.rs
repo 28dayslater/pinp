@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end matrix tests: literal init, element read/write, slicing, built-in members,
 //! iteration, identity, and PinpValue::Matrix round-trips.

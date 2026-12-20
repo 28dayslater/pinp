@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! The array runtime: reference-counted storage for arrays and matrices, shared until written
 //! (copy on write). An array value points at its first element; the 8-byte count sits just before.

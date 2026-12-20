@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Arrays and matrices: allocation, element access, and slices. An array is a pointer to its
 //! elements, stored row by row for a matrix — one byte per `bool`, eight per `int` or `float`.

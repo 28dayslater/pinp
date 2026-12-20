@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! The immutable `str` runtime: `PinpStr`, a 16-byte small-string-optimised descriptor, and the
 //! `extern "C"` ABI that JIT-compiled pinp code calls. Ported from the C++ prototype's

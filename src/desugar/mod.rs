@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Desugaring: the typed AST rewritten as structured-level IR ([`Program`]).
 //!

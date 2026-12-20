@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 // Each integration-test binary compiles this module separately and uses only the helpers it
 // needs, so an unused helper here is expected rather than dead code.
 #![allow(dead_code)]

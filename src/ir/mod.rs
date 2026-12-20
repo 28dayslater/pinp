@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! pinp's intermediate representation (IR): the program between the typed AST and the backends.
 //!

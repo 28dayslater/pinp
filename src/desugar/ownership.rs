@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Ownership of *managed* values — strings, arrays, and matrices: where they are copied and
 //! freed, spelled out as IR operations.

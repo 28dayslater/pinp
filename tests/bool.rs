@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end bool evaluation: literals, comparisons, logicals, chained comparisons, and bool
 //! flowing through function signatures and arithmetic.

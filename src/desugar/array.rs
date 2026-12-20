@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Arrays and matrices: literals, filled arrays (`[a..b]`, comprehensions, `identity`), element
 //! access and assignment, slices, members, and `for` over either.

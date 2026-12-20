@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! End-to-end control-flow evaluation: the `if` expression (one-line ternary and block form),
 //! `while`/`loop` statements, and the lexical mutate-outer scoping that lets loops drive a counter.

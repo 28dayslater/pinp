@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! The freeing of strings and arrays, checked against the runtime's own bookkeeping: every heap
 //! byte a program allocates must be released by the time the run is over, and released exactly once.

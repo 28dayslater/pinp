@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Expressions: literals, names, operators with their promotions, calls, and the expressions that
 //! need statements of their own (`and`, `or`, an `if` used as a value).

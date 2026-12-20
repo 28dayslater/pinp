@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! [`verify`]: the IR's invariants. Desugaring and flattening check their output in debug builds,
 //! and every later pass that builds or edits a function is to do the same.

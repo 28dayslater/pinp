@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 //! Statements: assignment, loops, `if`, and expressions evaluated for effect.
 

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT-0
 
 use super::*;
 use crate::lexer::{Span, TokenKind};
